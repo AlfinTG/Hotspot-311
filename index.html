@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>City 311 Dashboard</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="board.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <div class="wrap header-row">
+      <div>
+        <h1>City 311 Dashboard</h1>
+        <p id="source-name">NYC service requests</p>
+      </div>
+      <label for="upload" class="file-button">
+        Open CSV
+        <input id="upload" type="file" accept=".csv,text/csv">
+      </label>
+    </div>
+  </header>
+  <main class="wrap">
+    <form id="filters" aria-label="Request filters">
+      <label>Borough<select id="borough"></select></label>
+      <label>Problem<select id="problem"></select></label>
+      <button type="reset">Clear filters</button>
+    </form>
+    <p id="status" role="status">Loading the request sample…</p>
+    <section class="totals" aria-label="Request figures">
+      <article><span>Matching requests</span><strong id="count">—</strong></article>
+      <article><span>Average time to close</span><strong id="elapsed">—</strong></article>
+    </section>
+    <div class="charts">
+      <section class="panel">
+        <h2>Requests by borough</h2>
+        <div id="borough-chart"></div>
+      </section>
+      <section class="panel">
+        <h2>Requests by day</h2>
+        <div id="day-chart"></div>
+      </section>
+    </div>
+    <section class="panel request-panel">
+      <div class="table-heading">
+        <h2>Request log</h2>
+        <span id="page-label"></span>
+      </div>
+      <div class="table-scroll" tabindex="0" aria-label="Request log table">
+        <table>
+          <thead><tr>
+            <th scope="col">Request</th><th scope="col" aria-sort="descending"><button type="button" data-sort="createdStamp">Created</button></th>
+            <th scope="col">Problem</th><th scope="col">Borough</th>
+            <th scope="col">Agency</th><th scope="col"><button type="button" data-sort="status">Status</button></th>
+            <th scope="col"><button type="button" data-sort="elapsed">Close time</button></th>
+          </tr></thead>
+          <tbody id="requests"></tbody>
+        </table>
+      </div>
+      <nav class="pager" aria-label="Request pages">
+        <button id="prev" type="button">Previous</button>
+        <button id="next" type="button">Next</button>
+      </nav>
+    </section>
+    <footer><a href="DATA_SOURCE.md">Data source</a></footer>
+  </main>
+</body>
+</html>

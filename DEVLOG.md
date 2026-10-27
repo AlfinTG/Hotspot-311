@@ -3,3 +3,5 @@
 **15 Oct** — Started with the borough chart. Got the export down to a size I can open on this laptop.
 
 **22 Oct** — A problem dropdown was more helpful than my first attempt at a search box.
+
+**27 Oct** — Some of the August rows are showing up in December on the trend. Tried a different label format and they still went to the wrong month.

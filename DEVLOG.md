@@ -5,3 +5,5 @@
 **22 Oct** — A problem dropdown was more helpful than my first attempt at a search box.
 
 **27 Oct** — Some of the August rows are showing up in December on the trend. Tried a different label format and they still went to the wrong month.
+
+**8 Nov** — I've got a borough called UNSPECIFIED. There are rows with nothing in Closed Date that still show zero hours.

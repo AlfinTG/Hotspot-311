@@ -1,0 +1,105 @@
+const NS = "http://www.w3.org/2000/svg";
+
+function svgNode(tag, attrs, label) {
+  const node = document.createElementNS(NS, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  if (label !== undefined) node.textContent = label;
+  return node;
+}
+
+function empty(target, text) {
+  const item = document.createElement("p");
+  item.className = "no-data";
+  item.textContent = text;
+  target.replaceChildren(item);
+}
+
+function countLabel(count) {
+  return count.toLocaleString("en-US");
+}
+
+export function boroughChart(target, entries) {
+  if (!entries.length) {
+    empty(target, "No boroughs in this view.");
+    return;
+  }
+  const available = 280;
+  const rowHeight = 38;
+  const left = 112;
+  const top = 14;
+  const bottom = top + rowHeight * entries.length;
+  const min = Math.floor(Math.min(...entries.map(([, count]) => count)) * .85);
+  const max = Math.max(min + 1, ...entries.map(([, count]) => count));
+  const chart = svgNode("svg", {
+    viewBox: "0 0 450 " + (bottom + 30),
+    role: "img",
+    "aria-label": entries.map(([name, count]) => name + ": " + count).join(", "),
+  });
+
+  for (let tick = 0; tick <= 4; tick++) {
+    const x = left + available * tick / 4;
+    chart.append(
+      svgNode("line", {x1: x, x2: x, y1: 0, y2: bottom, class: "guide"}),
+      svgNode("text", {x, y: bottom + 19, "text-anchor": "middle", class: "axis"},
+        countLabel(Math.round(min + (max - min) * tick / 4))),
+    );
+  }
+
+  entries.forEach(([name, count], index) => {
+    const y = top + index * rowHeight;
+    const width = available * (count - min) / (max - min);
+    const label = name.toLowerCase().replace(/\b\w/g, letter => letter.toUpperCase());
+    const bar = svgNode("rect", {x: left, y, width, height: 20, rx: 2, class: "borough-bar"});
+    bar.append(svgNode("title", {}, label + ": " + countLabel(count)));
+    chart.append(
+      svgNode("text", {x: left - 10, y: y + 14, "text-anchor": "end", class: "axis"}, label),
+      bar,
+      svgNode("text", {x: left + width + 6, y: y + 14, class: "axis"}, countLabel(count)),
+    );
+  });
+  target.replaceChildren(chart);
+}
+
+export function dayChart(target, entries) {
+  if (!entries.length) {
+    empty(target, "No readable dates in this view.");
+    return;
+  }
+  const shown = entries.slice(-20);
+  const left = 48;
+  const top = 16;
+  const floor = 162;
+  const width = 386;
+  const max = Math.max(...shown.map(([, count]) => count));
+  const step = width / shown.length;
+  const chart = svgNode("svg", {
+    viewBox: "0 0 450 198",
+    role: "img",
+    "aria-label": shown.map(([day, count]) => day + ": " + count).join(", "),
+  });
+
+  for (let tick = 0; tick <= 3; tick++) {
+    const y = floor - (floor - top) * tick / 3;
+    chart.append(
+      svgNode("line", {x1: left, x2: left + width, y1: y, y2: y, class: "guide"}),
+      svgNode("text", {x: left - 8, y: y + 4, "text-anchor": "end", class: "axis"},
+        countLabel(Math.round(max * tick / 3))),
+    );
+  }
+
+  shown.forEach(([day, count], index) => {
+    const x = left + index * step + step / 2;
+    const barWidth = Math.min(step * .72, 46);
+    const height = (floor - top) * count / max;
+    const bar = svgNode("rect", {
+      x: x - barWidth / 2, y: floor - height, width: barWidth, height, rx: 2, class: "day-bar",
+    });
+    bar.append(svgNode("title", {}, day + ": " + countLabel(count)));
+    chart.append(bar);
+    if (index % Math.ceil(shown.length / 7) === 0) {
+      chart.append(svgNode("text", {x, y: floor + 20, "text-anchor": "middle", class: "axis"},
+        day.slice(5).replace("-", "/")));
+    }
+  });
+  target.replaceChildren(chart);
+}

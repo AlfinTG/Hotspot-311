@@ -1,0 +1,256 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  color: #172e39;
+  background: #eef3f4;
+  font-size: 16px;
+}
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+.wrap {
+  width: min(1160px, calc(100% - 2rem));
+  margin-inline: auto;
+}
+.masthead {
+  background: #143a49;
+  color: #fff;
+  border-bottom: 4px solid #3e9990;
+}
+.header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 1.45rem;
+}
+h1, h2, p {
+  margin: 0;
+}
+h1 {
+  font-size: clamp(1.3rem, 4vw, 2rem);
+  line-height: 1.15;
+}
+h2 {
+  font-size: 1rem;
+  font-weight: 650;
+  margin-bottom: .9rem;
+}
+#source-name {
+  color: #c5e2e4;
+  margin-top: .4rem;
+  overflow-wrap: anywhere;
+}
+.file-button,
+button,
+select {
+  min-height: 2.65rem;
+  border-radius: .35rem;
+  border: 1px solid #9eb0b8;
+  font: inherit;
+}
+.file-button {
+  display: inline-flex;
+  align-items: center;
+  position: relative;
+  flex: none;
+  padding: .4rem .85rem;
+  background: #f9fdfd;
+  color: #17434d;
+  cursor: pointer;
+}
+.file-button input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.file-button:focus-within,
+button:focus-visible,
+select:focus-visible,
+.table-scroll:focus-visible,
+footer a:focus-visible {
+  outline: 3px solid #318e99;
+  outline-offset: 2px;
+}
+#filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  align-items: end;
+  gap: .75rem;
+  margin-top: 1.2rem;
+}
+#filters label {
+  display: grid;
+  gap: .25rem;
+  font-size: .89rem;
+  font-weight: 650;
+}
+select, button {
+  color: #173e4d;
+  background: white;
+  padding-inline: .65rem;
+  min-width: 0;
+}
+button {
+  cursor: pointer;
+}
+button:not(:disabled):hover,
+.file-button:hover {
+  background: #e2f2f3;
+}
+button:disabled {
+  opacity: .45;
+  cursor: default;
+}
+#status {
+  color: #405b66;
+  margin-block: .75rem 1rem;
+  min-height: 1.3em;
+}
+.totals,
+.charts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: .8rem;
+  margin-bottom: .8rem;
+}
+.totals article,
+.panel {
+  background: white;
+  border: 1px solid #cedbdd;
+  border-radius: .5rem;
+  padding: .95rem;
+}
+.totals span {
+  display: block;
+  color: #405b66;
+  font-size: .9rem;
+}
+.totals strong {
+  display: block;
+  margin-top: .22rem;
+  font-size: 1.65rem;
+  font-variant-numeric: tabular-nums;
+}
+svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.guide {
+  stroke: #dbe4e7;
+  stroke-width: 1;
+}
+.axis {
+  font-size: 12px;
+  fill: #35545e;
+}
+.borough-bar {
+  fill: #348784;
+}
+.day-bar {
+  fill: #497eae;
+}
+.no-data {
+  padding: .8rem .35rem;
+  color: #526971;
+}
+.table-heading,
+.pager {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: .5rem;
+}
+.table-heading span {
+  color: #405b66;
+  font-size: .86rem;
+}
+.table-scroll {
+  overflow-x: auto;
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+  font-size: .88rem;
+}
+th, td {
+  padding: .55rem .5rem;
+  border-bottom: 1px solid #dfebed;
+}
+th {
+  background: #f2f7f7;
+}
+td:first-child,
+td:nth-child(2),
+td:last-child {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+tbody tr:nth-child(even) {
+  background: #f8fbfb;
+}
+.pager {
+  justify-content: flex-end;
+  margin-top: .85rem;
+}
+footer {
+  margin-block: 1rem 1.5rem;
+  font-size: .9rem;
+}
+footer a {
+  color: #164b66;
+}
+@media (max-width: 660px) {
+  .wrap {
+    width: calc(100% - 1.25rem);
+  }
+  .charts {
+    grid-template-columns: 1fr;
+  }
+  #filters {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  #filters button {
+    justify-self: start;
+  }
+  .panel {
+    padding: .65rem;
+  }
+}
+@media (max-width: 390px) {
+  .header-row {
+    gap: .55rem;
+  }
+  .file-button {
+    padding-inline: .55rem;
+  }
+}
+th button {
+  border: 0;
+  border-radius: .25rem;
+  background: transparent;
+  color: inherit;
+  font-weight: inherit;
+  min-height: 2rem;
+  padding: .15rem .3rem;
+  text-align: left;
+}
+th[aria-sort="ascending"] button::after,
+th[aria-sort="descending"] button::after {
+  display: inline-block;
+  margin-left: .35rem;
+  width: .65em;
+}
+th[aria-sort="ascending"] button::after {
+  content: "↑";
+}
+th[aria-sort="descending"] button::after {
+  content: "↓";
+}

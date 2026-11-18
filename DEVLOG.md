@@ -9,3 +9,5 @@
 **8 Nov** — I've got a borough called UNSPECIFIED. There are rows with nothing in Closed Date that still show zero hours.
 
 **13 Nov** — The shortest bar looks almost like there were no requests in that borough, but the count label says otherwise.
+
+**18 Nov** — I wanted a small box that tells the morning shift which problem to look at first. I left the counts beside the table for now.

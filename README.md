@@ -1,5 +1,7 @@
 # City 311 Dashboard
 
+Read [PS.md](PS.md) for the challenge and [START-HERE.md](START-HERE.md) for a quick walkthrough.
+
 I put the borough counts on a page for the morning operations meeting.
 The desk can narrow it down to a single problem or borough.
 

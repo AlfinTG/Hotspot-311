@@ -46,6 +46,9 @@
     <a class="rail-item" data-page="submit" href="#/submit" aria-label="Report issue" title="Report issue">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
     </a>
+    <a class="rail-item" data-page="supervisor" href="#/supervisor" aria-label="Supervisor" title="Supervisor">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3.3 2.7-6 6-6s6 2.7 6 6"/><circle cx="17" cy="9" r="2.5"/><path d="M15 20c.3-2 1.5-3.6 3-4.4"/></svg>
+    </a>
     <a class="rail-item" data-page="about" href="#/about" aria-label="About" title="About">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v6M12 7.5v.5"/></svg>
     </a>
@@ -427,6 +430,42 @@
               <p id="submit-feedback" class="submit-feedback" role="status" aria-live="polite" hidden></p>
             </div>
           </form>
+        </section>
+      </section>
+
+      <section class="view" id="view-supervisor" hidden>
+        <header class="view-head">
+          <h1>Supervisor</h1>
+          <p class="panel-hint">Who is carrying what, and who is behind.</p>
+        </header>
+        <p class="insight-lead" id="supervisor-line">Reading the cases…</p>
+        <section class="panel" aria-labelledby="supervisor-chart-title">
+          <header class="panel-head">
+            <h2 id="supervisor-chart-title">Open cases per owner</h2>
+            <span class="panel-meta" id="supervisor-chart-meta"></span>
+          </header>
+          <div class="age-chart" id="supervisor-chart"></div>
+        </section>
+        <section class="panel" aria-labelledby="supervisor-table-title">
+          <header class="panel-head">
+            <h2 id="supervisor-table-title">Owners</h2>
+            <span class="panel-meta" id="supervisor-meta"></span>
+          </header>
+          <div class="table-scroll tall">
+            <table class="case-table">
+              <thead>
+                <tr>
+                  <th scope="col">Owner</th>
+                  <th scope="col">Open</th>
+                  <th scope="col">Past due</th>
+                  <th scope="col">Median age</th>
+                  <th scope="col">Oldest</th>
+                </tr>
+              </thead>
+              <tbody id="supervisor-body"></tbody>
+            </table>
+          </div>
+          <p class="panel-hint">No owner row first: those cases need an owner. Click an owner to see their cases.</p>
         </section>
       </section>
 

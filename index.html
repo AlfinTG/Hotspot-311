@@ -17,11 +17,11 @@
     }
   </script>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="style.css?v=8">
-  <link rel="stylesheet" href="panel.css?v=8">
-  <link rel="stylesheet" href="pages.css?v=8">
+  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="panel.css?v=9">
+  <link rel="stylesheet" href="pages.css?v=9">
   <script defer src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-  <script type="module" src="board.js?v=8"></script>
+  <script type="module" src="board.js?v=9"></script>
 </head>
 <body>
   <a class="skip-link" href="#/overview">Skip to the dashboard</a>
@@ -75,7 +75,7 @@
         <button class="kpi" type="button" id="kpi-open" data-kpi="open">
           <span class="kpi-label">Open cases</span>
           <strong class="kpi-value" id="value-open">—</strong>
-          <span class="kpi-hint" id="hint-open">In this view</span>
+          <span class="kpi-hint" id="hint-open">Open cases waiting</span>
         </button>
         <button class="kpi" type="button" id="kpi-past-due" data-kpi="past">
           <span class="kpi-label">Past due</span>
@@ -85,7 +85,7 @@
         <button class="kpi" type="button" id="kpi-no-owner" data-kpi="owner">
           <span class="kpi-label">No owner</span>
           <strong class="kpi-value" id="value-owner">—</strong>
-          <span class="kpi-hint" id="hint-owner">Desk offline</span>
+          <span class="kpi-hint" id="hint-owner">Needs an owner</span>
         </button>
         <button class="kpi" type="button" id="kpi-closed" data-kpi="closed">
           <span class="kpi-label" id="label-closed">Closed today</span>
@@ -157,7 +157,7 @@
 
       <section class="panel empty-state" id="empty-state" hidden>
         <h2>No cases match these filters</h2>
-        <p class="panel-hint">Clear a filter to see the city again.</p>
+        <p class="panel-hint">Narrow this list by clearing a filter.</p>
         <button id="empty-clear" class="button button-solid" type="button">Clear filters</button>
       </section>
 
@@ -256,7 +256,7 @@
               <tbody id="queue-body"></tbody>
             </table>
           </div>
-          <p class="panel-hint">Past due first, then no owner, then oldest. Click a row to open it at the desk.</p>
+          <p class="panel-hint">Past due first, then needs an owner, then waiting since the oldest. Click a row to open it at the desk.</p>
         </section>
       </div>
 
@@ -306,7 +306,7 @@
       <section class="view" id="view-queue" hidden>
         <header class="view-head">
           <h1>Queue</h1>
-          <p class="panel-hint">The priority queue on its own. Highest score first, then the repeat view.</p>
+          <p class="panel-hint">The priority queue on its own. Highest priority first, then the repeat view.</p>
         </header>
         <div data-slot="tools"></div>
         <section class="panel panel-queue-full" aria-labelledby="queue-page-title">

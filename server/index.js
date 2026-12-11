@@ -17,7 +17,10 @@ export function createApp() {
   app.use(express.static(root, {
     index: "index.html",
     setHeaders(response, filePath) {
-      if (filePath.endsWith(".csv")) response.setHeader("Cache-Control", "no-cache");
+      // A deploy must reach the browser. Code, CSS and CSV are always checked.
+      if (/\.(csv|js|css|html)$/.test(filePath)) {
+        response.setHeader("Cache-Control", "no-cache");
+      }
     },
   }));
 

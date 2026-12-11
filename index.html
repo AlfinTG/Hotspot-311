@@ -79,6 +79,23 @@
         <p class="insight-detail" id="answer-detail"></p>
       </section>
 
+      <section class="panel ask" id="ask-panel" aria-labelledby="ask-title">
+        <header class="panel-head">
+          <h2 id="ask-title">Ask the data</h2>
+          <span class="panel-meta">Five fixed questions · no model</span>
+        </header>
+        <form class="ask-form" id="ask-form" role="search">
+          <input id="ask-input" type="text" placeholder="Ask about open cases, age, repeats or closes" aria-label="Ask a question about the data">
+          <button class="button button-solid" type="submit">Ask</button>
+        </form>
+        <div class="ask-chips" id="ask-chips"></div>
+        <div class="ask-answer" id="ask-answer" hidden>
+          <p class="ask-lead" id="ask-lead"></p>
+          <p class="ask-detail" id="ask-detail"></p>
+          <button id="ask-rows" class="link-button" type="button">Show rows</button>
+        </div>
+      </section>
+
       <div class="toolbar">
         <label class="field">Borough
           <select id="filter-borough"><option value="">All boroughs</option></select>

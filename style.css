@@ -576,6 +576,44 @@ svg { display: block; }
 /* ---------- drill ---------- */
 
 .panel-repeat, .brief { margin-bottom: 10px; }
+.ask { margin-bottom: 10px; }
+.ask-form { display: flex; gap: 8px; }
+.ask-form input {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 0 11px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font: inherit;
+}
+.ask-form input::placeholder { color: var(--faint); }
+.ask-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 9px; }
+.ask-chip {
+  padding: 4px 9px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.ask-chip:hover { border-color: var(--accent-line); color: var(--text); }
+.ask-answer {
+  margin-top: 11px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--accent);
+  border-radius: 6px;
+  background: var(--panel-2);
+}
+.ask-answer[hidden] { display: none; }
+.ask-lead { color: var(--text); font-size: 13px; }
+.ask-detail { margin-top: 3px; color: var(--muted); font-size: 11.5px; }
+.ask-answer .link-button { margin-top: 6px; }
 .brief[hidden] { display: none; }
 .brief-text {
   margin: 0;

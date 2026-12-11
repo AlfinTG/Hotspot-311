@@ -10,6 +10,7 @@ import {readIndia} from "./india.js";
 import {repeatGroups, triageCases} from "./triage.js";
 import {buildBrief} from "./brief.js";
 import {englishFor} from "./i18n.js";
+import {ASK_EXAMPLES, answerQuestion} from "./ask.js";
 
 const $ = id => document.getElementById(id);
 const PAGE = 200;
@@ -27,6 +28,7 @@ const state = {
   deskKey: null,
   deskNote: null,
   showAllProblems: false,
+  askRows: null,
 };
 
 const number = value => Number(value || 0).toLocaleString("en-US");
@@ -938,6 +940,23 @@ function workCard(work) {
   return card;
 }
 
+/* ---------- ask box ---------- */
+
+function askQuestion(text) {
+  const question = String(text || "").trim();
+  if (!question) return;
+  const answer = answerQuestion({
+    cases: state.cases,
+    summary: state.summary || buildSummary(state.cases, state.filter),
+    question,
+  });
+  state.askRows = answer.rows;
+  $("ask-lead").textContent = answer.lead;
+  $("ask-detail").textContent = answer.detail || "";
+  $("ask-answer").hidden = false;
+  $("ask-rows").hidden = !answer.rows;
+}
+
 /* ---------- live feed ---------- */
 
 async function loadLive() {
@@ -1044,6 +1063,26 @@ function wire() {
   $("show-all-problems").addEventListener("click", () => {
     state.showAllProblems = !state.showAllProblems;
     if (state.summary) paintProblems(state.summary);
+  });
+  $("ask-chips").replaceChildren(...ASK_EXAMPLES.map(text => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "ask-chip";
+    chip.textContent = text;
+    chip.addEventListener("click", () => {
+      $("ask-input").value = text;
+      askQuestion(text);
+    });
+    return chip;
+  }));
+  $("ask-form").addEventListener("submit", event => {
+    event.preventDefault();
+    askQuestion($("ask-input").value);
+  });
+  $("ask-rows").addEventListener("click", () => {
+    if (!state.askRows) return;
+    state.filter = cleanFilter({...state.filter, ...state.askRows});
+    refresh({drill: true});
   });
   $("drill-close").addEventListener("click", () => {
     hideDrill();

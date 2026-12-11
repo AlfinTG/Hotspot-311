@@ -10,7 +10,7 @@ import {PAGES, PAGE_LABELS, parseHash, hashFor} from "../router.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 test("PART B every page has an address", () => {
-  assert.deepEqual(PAGES, ["overview", "cases", "queue", "map", "reports", "about"]);
+  assert.deepEqual(PAGES, ["overview", "cases", "queue", "map", "reports", "submit", "about"]);
   for (const page of PAGES) assert.ok(PAGE_LABELS[page]);
   assert.equal(parseHash("#/queue").page, "queue");
   assert.equal(parseHash("#/about").page, "about");
@@ -40,7 +40,7 @@ test("PART B the address is built from the page and the filters", () => {
   assert.equal(parseHash("#/map?q=leak").filter.q, "leak");
 });
 
-test("PART B the page has six views and six rail links", async () => {
+test("PART B every page has a view and a rail link", async () => {
   const page = await fs.readFile(path.resolve(here, "../index.html"), "utf8");
   for (const id of PAGES) assert.ok(page.includes('id="view-' + id + '"'), "the page has " + id);
   for (const name of PAGES) {

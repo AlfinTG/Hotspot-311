@@ -8,8 +8,8 @@
   display: flex;
   flex-wrap: wrap;
   align-items: baseline;
-  gap: 10px;
-  margin: 14px 0 10px;
+  gap: 8px;
+  margin: 12px 0 8px;
 }
 .view-head h1 { font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
 .view-head .panel-hint { flex: 1 1 320px; }
@@ -37,9 +37,9 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
+  gap: 8px;
   width: 100%;
-  padding: 7px 9px;
+  padding: 8px 8px;
   border: 1px solid var(--line);
   border-radius: 6px;
   background: var(--panel-2);
@@ -57,8 +57,8 @@
 .about-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  margin-bottom: 10px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 .about-block h2 { font-size: 13px; margin-bottom: 6px; }
 .about-block p { color: var(--muted); font-size: 12.5px; line-height: 1.6; }
@@ -86,4 +86,38 @@
   .band-charts { display: block; }
   .band-charts .panel { break-inside: avoid; margin-bottom: 14px; }
   .panel { border-color: #ccc; background: #fff; color: #111; }
+}
+
+/* ---------- ALF-29 alignment pass ----------
+   One spacing scale: 4, 8, 12, 16, 24, 32, 48.
+   One type scale: 11, 12, 13, 14, 16, 20, 28. */
+
+:root { --control-h: 34px; --radius: 8px; }
+
+.shell { padding: 0 24px; }
+
+.button, .file-button, .field select, .field input, .ask-form input,
+input[type="text"], input[type="search"], input[type="date"], select {
+  height: var(--control-h);
+  min-height: var(--control-h);
+  border-radius: var(--radius);
+}
+.button, .file-button { transform: none; }
+.button:hover, .file-button:hover { transform: none; }
+
+.queue-table td, .case-table td, .repeat-table td { overflow-wrap: anywhere; }
+.queue-table th:nth-child(4), .queue-table td:nth-child(4),
+.queue-table th:nth-child(6), .queue-table td:nth-child(6) {
+  max-width: 112px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.queue-table td:nth-child(5), .case-table td:nth-child(5) { white-space: nowrap; }
+.queue-table td:nth-child(2), .case-table td:nth-child(2) { max-width: 224px; }
+.queue-table td:nth-child(3), .case-table td:nth-child(4) { max-width: 184px; }
+.case-title, .case-id, .work-owner { overflow-wrap: anywhere; }
+
+@media (max-width: 860px) {
+  .shell { padding: 0 16px 64px; }
 }

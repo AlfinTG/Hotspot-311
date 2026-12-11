@@ -6,6 +6,7 @@ import {
   formatCount, prettyName, renderAgeBands, renderBoroughs, renderMap, renderProblems,
 } from "./visuals.js";
 import {fetchLive, LIVE_TIMEOUT_MS} from "./live.js";
+import {readIndia} from "./india.js";
 
 const $ = id => document.getElementById(id);
 const PAGE = 200;
@@ -101,6 +102,8 @@ function setCases(cases, source, label) {
   state.showAllProblems = false;
   $("source-name")?.replaceChildren(label);
   $("crumb-view").textContent = source === "live" ? "Live feed" : "City Overview";
+  $("dataset-note").hidden = source !== "india";
+  $("india-button").textContent = source === "india" ? "Back to New York" : "Load Indian sample";
   hideDrill();
   $("desk").hidden = true;
   fillSelects();
@@ -108,6 +111,26 @@ function setCases(cases, source, label) {
   state.queue = localQueue();
   render();
   void label;
+}
+
+async function loadIndia() {
+  if (state.source === "india") {
+    await loadSample();
+    await checkServer();
+    return;
+  }
+  try {
+    const response = await fetch("data/requests-india.csv", {signal: abortAfter(10000)});
+    if (!response.ok) throw new Error("Could not open the Indian sample.");
+    const cases = readIndia(await response.text());
+    if (!cases.length) throw new Error("The Indian sample has no readable rows.");
+    state.server = false;
+    setCases(cases, "india", "Indian sample");
+    $("crumb-view").textContent = "Nagar · City Overview";
+    setNotice("Sample data — fictional city of Nagar. 400 requests across 12 wards.");
+  } catch (error) {
+    setNotice(error.message, true);
+  }
 }
 
 async function loadSample() {
@@ -898,6 +921,7 @@ function wire() {
     }
   });
   $("live-button").addEventListener("click", loadLive);
+  $("india-button").addEventListener("click", loadIndia);
   $("show-all-problems").addEventListener("click", () => {
     state.showAllProblems = !state.showAllProblems;
     if (state.summary) paintProblems(state.summary);

@@ -21,6 +21,15 @@ Set `DATABASE_URL` to read counts, the queue and the desk from Postgres.
 No server at all: serve the folder with any static file server, for example
 `python -m http.server 8000`. The page then works from the CSV.
 
+## India
+
+The live feed is New York 311 because it is open and free. Indian city complaint
+data is not public, so we ship a labelled Indian sample to show the same screen
+for an Indian city. `data/requests-india.csv` holds 400 requests for the fictional
+city of Nagar: 12 wards, 6 complaint types, and a few rows with Hindi or Marathi
+case text. Use **Load Indian sample** in the toolbar. The screen then shows
+"Sample data — fictional city". The New York feed stays the default.
+
 ## The screen
 
 - **Five cards, one row.** Open cases, past due, no owner, closed on the last

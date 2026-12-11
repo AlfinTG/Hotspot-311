@@ -209,6 +209,19 @@ svg { display: block; }
 }
 .field select { min-width: 150px; }
 .chips { display: flex; gap: 6px; flex-wrap: wrap; padding-bottom: 3px; }
+.dataset-note {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 9px;
+  border: 1px solid rgba(208, 138, 74, .5);
+  border-radius: 999px;
+  background: rgba(208, 138, 74, .08);
+  color: #d9a469;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+.dataset-note[hidden] { display: none; }
 .chip {
   display: inline-flex;
   align-items: center;

@@ -93,6 +93,7 @@ export function normalizeCase(raw, source = "sample") {
     problem: problem || "Unspecified",
     borough: canonicalBorough(raw.borough),
     status: status || (closed === null ? "Open" : "Closed"),
+    title: String(raw.title ?? "").trim(),
     source,
   };
 }

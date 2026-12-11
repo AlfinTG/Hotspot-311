@@ -6,10 +6,46 @@ import {DATA_FILE, seedFromCsv} from "./seed.js";
 import {getSyncStatus, syncLiveFeed} from "./sync.js";
 import {normalizeCase} from "../normalize.js";
 
+import fsSync from "node:fs";
+
+function loadComplaintTypes() {
+  try {
+    const text = fsSync.readFileSync(new URL("../data/requests.csv", import.meta.url), "utf8");
+    const lines = text.split(/\r?\n/);
+    const header = lines[0].split(",");
+    const idx = header.findIndex(h => h.trim().toLowerCase() === "complaint type" || h.trim().toLowerCase() === "problem");
+    // requests.csv header: Unique Key,Created Date,Closed Date,Agency,Problem,Borough,Status
+    const problemIdx = 4;
+    const set = new Set();
+    for (let i = 1; i < lines.length; i++) {
+      const cols = lines[i].split(",");
+      const p = (cols[problemIdx] || "").trim();
+      if (p) set.add(p);
+    }
+    const types = [...set];
+    if (!types.includes("other")) types.push("other");
+    return types;
+  } catch {
+    return ["other"];
+  }
+}
+const COMPLAINT_TYPES = loadComplaintTypes();
+
 export const api = express.Router();
 
 const wrap = handler => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
 const text = value => (typeof value === "string" ? value.trim() : "");
+
+const photoHits = new Map();
+function photoRateLimited(address) {
+  const now = Date.now();
+  const list = (photoHits.get(address) || []).filter(at => now - at < 60_000);
+  if (list.length >= 10) return true;
+  list.push(now);
+  photoHits.set(address, list);
+  if (photoHits.size > 5000) photoHits.clear();
+  return false;
+}
 
 const AGE_RANGES = {"0-2": [0, 2], "3-7": [3, 7], "8-30": [8, 30], "30+": [31, null]};
 
@@ -134,6 +170,8 @@ api.post("/complaints", wrap(async (req, res) => {
   const problem = text(body.problem);
   const description = text(body.description);
   const idempotencyKey = text(body.idempotencyKey);
+  const lat = Number.isFinite(Number(body.latitude)) ? Number(body.latitude) : null;
+  const lon = Number.isFinite(Number(body.longitude)) ? Number(body.longitude) : null;
 
   if (!borough) return res.status(400).json({error: "Choose a ward or borough."});
   if (!problem) return res.status(400).json({error: "Choose a complaint type."});
@@ -192,10 +230,125 @@ api.post("/complaints", wrap(async (req, res) => {
     borough,
     status,
     title: description,
+    ...(lat !== null && lon !== null ? {latitude: lat, longitude: lon} : {}),
   }, "citizen");
 
   res.status(201).json({ok: true, key, case: normalized, persistedTo});
 }));
+
+function detectImageMime(buffer) {
+  if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) return "image/jpeg";
+  if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) return "image/png";
+  if (buffer.length >= 6 && buffer[0] === 0x47 && buffer[1] === 0x49 && buffer[2] === 0x46) return "image/gif";
+  if (buffer.length >= 12 && buffer[0] === 0x52 && buffer[1] === 0x49 && buffer[2] === 0x46 && buffer[3] === 0x46 &&
+      buffer[8] === 0x57 && buffer[9] === 0x45 && buffer[10] === 0x42 && buffer[11] === 0x50) return "image/webp";
+  return null;
+}
+
+async function handleAnalyzePhoto(req, res) {
+  const address = req.ip || req.socket?.remoteAddress || "unknown";
+  if (photoRateLimited(address)) {
+    return res.status(429).json({error: "Too many photo reads. Wait a minute and try again.", fallback: true});
+  }
+
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({error: "We could not read the photo, so please pick the type yourself.", fallback: true});
+  }
+
+  const body = req.body || {};
+  let base64 = null;
+  let mimeType = null;
+  const image = body.image;
+  if (typeof image === "string") {
+    const match = image.match(/^data:([^;]+);base64,(.+)$/);
+    if (match) {
+      mimeType = match[1];
+      base64 = match[2];
+    } else {
+      base64 = image;
+      mimeType = body.mimeType;
+    }
+  } else if (image && typeof image === "object") {
+    base64 = image.data || image.base64 || null;
+    mimeType = image.mimeType || body.mimeType || null;
+  }
+
+  if (!base64) return res.status(400).json({error: "No photo was sent.", fallback: true});
+
+  let buffer;
+  try {
+    buffer = Buffer.from(base64, "base64");
+  } catch {
+    return res.status(400).json({error: "The photo could not be read.", fallback: true});
+  }
+  if (!buffer.length) return res.status(400).json({error: "The photo is empty.", fallback: true});
+  if (buffer.length > 5 * 1024 * 1024) {
+    return res.status(400).json({error: "The photo is over 5 MB.", fallback: true});
+  }
+
+  const detected = detectImageMime(buffer);
+  if (!detected) return res.status(400).json({error: "That file is not an image.", fallback: true});
+  mimeType = detected;
+  // re-encode base64 from buffer to be safe
+  base64 = buffer.toString("base64");
+
+  const instruction =
+    "This is a city 311 photo. Pick the closest type from this list: " +
+    COMPLAINT_TYPES.join(", ") + ". " +
+    "If the photo does not show a city problem, type is \"other\" and say so in the sentence. " +
+    "Never guess a place. Describe only what you see. " +
+    "Return JSON with type, severity, sentence. Sentence: one plain sentence, at most 20 words, in the citizen's voice, no jargon.";
+
+  const schema = {
+    type: "object",
+    properties: {
+      type: {type: "string", enum: COMPLAINT_TYPES},
+      severity: {type: "string", enum: ["high", "medium", "low"]},
+      sentence: {type: "string"},
+    },
+    required: ["type", "severity", "sentence"],
+  };
+
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY},
+      body: JSON.stringify({
+        contents: [{parts: [{text: instruction}, {inlineData: {mimeType, data: base64}}]}],
+        generationConfig: {responseMimeType: "application/json", responseSchema: schema, temperature: 0},
+      }),
+    });
+  } catch {
+    return res.status(502).json({error: "We could not read the photo, so please pick the type yourself.", fallback: true});
+  }
+  if (!response.ok) {
+    return res.status(502).json({error: "We could not read the photo, so please pick the type yourself.", fallback: true});
+  }
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    return res.status(502).json({error: "We could not read the photo, so please pick the type yourself.", fallback: true});
+  }
+  const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+  let parsed;
+  try {
+    parsed = JSON.parse(rawText);
+  } catch {
+    return res.status(502).json({error: "We could not read the photo, so please pick the type yourself.", fallback: true});
+  }
+  const type = COMPLAINT_TYPES.includes(parsed.type) ? parsed.type : "other";
+  const severity = ["high", "medium", "low"].includes(parsed.severity) ? parsed.severity : "medium";
+  const sentence = typeof parsed.sentence === "string" ? parsed.sentence : "";
+  res.json({ok: true, type, severity, sentence});
+}
+
+api.post("/analyze-photo", wrap(handleAnalyzePhoto));
+api.post("/photo", wrap(handleAnalyzePhoto));
+api.post("/read-photo", wrap(handleAnalyzePhoto));
+api.post("/describe-photo", wrap(handleAnalyzePhoto));
 
 api.get("/sync/status", wrap(async (req, res) => {
   res.json(getSyncStatus());

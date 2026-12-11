@@ -89,3 +89,5 @@ export function repeatGroups(cases, asOf, {days = 30, limit = 12} = {}) {
     .sort((left, right) => right.total - left.total || left.problem.localeCompare(right.problem))
     .slice(0, limit);
 }
+
+export { explainCase, explain } from "./explain.js";

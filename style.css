@@ -1066,3 +1066,22 @@ svg { display: block; }
   .queue-table th:last-child, .queue-table td:last-child { display: none; }
   .case-table th:nth-child(3), .case-table td:nth-child(3) { display: none; }
 }
+
+.case-explain {
+  margin: 10px 0 4px;
+  padding: 10px 12px;
+  border-left: 2px solid var(--accent-line);
+  background: var(--accent-soft);
+  border-radius: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+}
+.case-explain .explain-line {
+  margin: 0 0 6px;
+}
+.case-explain .explain-line:last-child { margin-bottom: 0; }
+.explain-mark {
+  color: var(--accent);
+  font-weight: 700;
+}
+.explain-toggle { margin: 6px 0; }

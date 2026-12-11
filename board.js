@@ -12,6 +12,7 @@ import {buildBrief} from "./brief.js";
 import {englishFor} from "./i18n.js";
 import {ASK_EXAMPLES, answerQuestion} from "./ask.js";
 import {rowsToCsv} from "./export.js";
+import {PAGES, PAGE_LABELS, hashFor, parseHash} from "./router.js";
 
 const $ = id => document.getElementById(id);
 const PAGE = 200;
@@ -31,6 +32,9 @@ const state = {
   deskNote: null,
   showAllProblems: false,
   askRows: null,
+  page: "overview",
+  caseSort: "age",
+  casesLimit: 50,
 };
 
 const number = value => Number(value || 0).toLocaleString("en-US");
@@ -66,27 +70,125 @@ function filterParams(extra = {}) {
   return params;
 }
 
-const URL_KEYS = {ward: "borough", type: "problem", status: "status", priority: "priority", q: "q"};
-
 function readUrl() {
-  const params = new URLSearchParams(location.search);
-  const filter = {status: "all"};
-  for (const [param, key] of Object.entries(URL_KEYS)) {
-    const value = params.get(param);
-    if (value) filter[key] = value;
-  }
-  return cleanFilter(filter);
+  return parseHash(location.hash).filter;
 }
 
 function writeUrl() {
-  const params = new URLSearchParams();
-  if (state.filter.borough) params.set("ward", state.filter.borough);
-  if (state.filter.problem) params.set("type", state.filter.problem);
-  if (state.filter.status !== "all") params.set("status", state.filter.status);
-  if (state.filter.priority) params.set("priority", state.filter.priority);
-  if (state.filter.q) params.set("q", state.filter.q);
-  const query = params.toString();
-  history.replaceState(null, "", query ? "?" + query : location.pathname);
+  history.replaceState(null, "", location.pathname + hashFor(state.page, state.filter));
+}
+
+/** Show one page, move the shared blocks into it and mark the rail. */
+function applyRoute() {
+  const route = parseHash(location.hash);
+  state.page = PAGES.includes(route.page) ? route.page : "overview";
+  for (const page of PAGES) {
+    const view = $("view-" + page);
+    if (view) view.hidden = page !== state.page;
+  }
+  for (const link of document.querySelectorAll("[data-page]")) {
+    const on = link.dataset.page === state.page;
+    link.classList.toggle("is-current", on);
+    if (on) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  $("crumb-view").textContent = PAGE_LABELS[state.page];
+  document.title = "Hotspot 311 — " + PAGE_LABELS[state.page];
+
+  const view = $("view-" + state.page);
+  const toolsSlot = view.querySelector('[data-slot="tools"]');
+  (toolsSlot || $("tools-home")).append($("page-tools"));
+
+  const mapSlot = view.querySelector('[data-slot="map"]');
+  if (mapSlot) mapSlot.append($("map-panel"));
+
+  const repeat = $("repeat-panel");
+  repeat.hidden = state.page !== "queue";
+  if (state.page === "queue") view.querySelector('[data-slot="repeat"]').append(repeat);
+
+  paintPageBlocks();
+}
+
+function paintPageBlocks() {
+  const summary = state.summary || buildSummary(state.cases, state.filter);
+  paintCases(summary);
+  paintQueuePage(summary);
+  paintMapNumbers(summary);
+}
+
+function triageMap(summary = state.summary) {
+  const asOf = summary?.asOf ? Date.parse(summary.asOf) : null;
+  return asOf ? triageCases(state.cases, asOf) : new Map();
+}
+
+function paintCases(summary) {
+  const body = $("cases-body");
+  if (!body) return;
+  const rows = filterCases(state.cases, state.filter);
+  const triage = triageMap(summary);
+  const rank = item => ({High: 3, Medium: 2, Low: 1}[triage.get(item.key)?.priority] || 0);
+  if (state.caseSort === "priority") {
+    rows.sort((left, right) => rank(right) - rank(left) || (right.opened || 0) - (left.opened || 0));
+  } else if (state.caseSort === "ward") {
+    rows.sort((left, right) => left.borough.localeCompare(right.borough) || (right.opened || 0) - (left.opened || 0));
+  } else {
+    rows.sort((left, right) => (left.opened || 0) - (right.opened || 0));
+  }
+  body.replaceChildren();
+  for (const item of rows.slice(0, state.casesLimit)) body.append(caseRow(item, {fromServer: false}));
+  if (!rows.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 6;
+    cell.className = "no-data";
+    cell.textContent = "No cases match this view. Clear a filter to see the city again.";
+    row.append(cell);
+    body.append(row);
+  }
+  $("cases-meta").textContent = number(Math.min(state.casesLimit, rows.length)) + " of " + number(rows.length) + " cases";
+  $("cases-more").hidden = rows.length <= state.casesLimit;
+}
+
+function paintQueuePage(summary) {
+  const body = $("queue-page-body");
+  if (!body) return;
+  body.replaceChildren();
+  for (const row of state.queue) body.append(queueRow(row));
+  if (!state.queue.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 7;
+    cell.className = "no-data";
+    cell.textContent = "No open cases in this view.";
+    row.append(cell);
+    body.append(row);
+  }
+  $("queue-page-meta").textContent = state.queue.length + " shown · " +
+    number(summary.totals.open) + " open";
+}
+
+function paintMapNumbers(summary) {
+  const list = $("map-numbers-list");
+  if (!list) return;
+  list.replaceChildren();
+  const wards = summary.byBorough.filter(entry => entry.borough !== "Unknown");
+  for (const entry of wards) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "rank-button";
+    button.addEventListener("click", () => pickBorough(entry.borough));
+    const name = document.createElement("span");
+    name.className = "rank-name";
+    name.textContent = entry.borough;
+    const value = document.createElement("span");
+    value.className = "rank-value";
+    value.textContent = number(entry.open);
+    button.append(name, value);
+    item.append(button);
+    list.append(item);
+  }
+  $("map-numbers-meta").textContent = wards.length + " wards · " + number(summary.totals.open) + " open";
 }
 
 let toastTimer = null;
@@ -272,6 +374,9 @@ function render() {
   paintRepeat(summary);
   paintControls(summary);
   paintShowing(summary);
+  paintCases(summary);
+  paintQueuePage(summary);
+  paintMapNumbers(summary);
   document.querySelector("main")?.classList.remove("is-loading");
 }
 
@@ -1326,6 +1431,25 @@ function wire() {
     }
   });
   $("export-csv").addEventListener("click", exportRows);
+  $("case-sort").addEventListener("change", event => {
+    state.caseSort = event.target.value;
+    state.casesLimit = 50;
+    paintCases(state.summary || buildSummary(state.cases, state.filter));
+  });
+  $("cases-more").addEventListener("click", () => {
+    state.casesLimit += 100;
+    paintCases(state.summary || buildSummary(state.cases, state.filter));
+  });
+  $("print-report").addEventListener("click", () => window.print());
+  window.addEventListener("hashchange", () => {
+    const route = parseHash(location.hash);
+    const page = PAGES.includes(route.page) ? route.page : "overview";
+    state.page = page;
+    state.filter = cleanFilter(route.filter);
+    state.casesLimit = 50;
+    applyRoute();
+    refresh({drill: false});
+  });
   $("empty-clear").addEventListener("click", clearFilters);
   $("desk-close").addEventListener("click", closePanel);
   $("panel-scrim").addEventListener("click", closePanel);
@@ -1402,11 +1526,16 @@ async function boot() {
   let savedTheme = "dark";
   try { savedTheme = localStorage.getItem("hotspot-theme") || "dark"; } catch { /* private mode */ }
   applyTheme(savedTheme);
-  state.filter = readUrl();
+  const route = parseHash(location.hash);
+  state.page = PAGES.includes(route.page) ? route.page : "overview";
+  state.filter = cleanFilter(route.filter);
+  if (!location.hash) history.replaceState(null, "", location.pathname + "#/overview");
   wire();
   try {
     await loadSample();
     await checkServer();
+    applyRoute();
+    writeUrl();
   } catch (error) {
     $("answer").textContent = "The sample file could not be opened.";
     $("answer-detail").textContent = "Open a CSV with the same columns to continue.";

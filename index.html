@@ -18,27 +18,31 @@
   </script>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="panel.css">
+  <link rel="stylesheet" href="pages.css">
   <script type="module" src="board.js"></script>
 </head>
 <body>
-  <a class="skip-link" href="#overview">Skip to the dashboard</a>
+  <a class="skip-link" href="#/overview">Skip to the dashboard</a>
 
-  <nav class="rail" aria-label="Sections">
+  <nav class="rail" aria-label="Pages">
     <span class="rail-brand" aria-hidden="true"></span>
-    <a class="rail-item" href="#overview" aria-label="Overview" title="Overview">
+    <a class="rail-item" data-page="overview" href="#/overview" aria-label="Overview" title="Overview">
       <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
     </a>
-    <a class="rail-item" href="#map-panel" aria-label="Map" title="Map">
+    <a class="rail-item" data-page="cases" href="#/cases" aria-label="Cases" title="Cases">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 11h16M4 16h16M4 21h10"/></svg>
+    </a>
+    <a class="rail-item" data-page="queue" href="#/queue" aria-label="Queue" title="Queue">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 13h16M4 19h10"/><circle cx="19" cy="19" r="2.4"/></svg>
+    </a>
+    <a class="rail-item" data-page="map" href="#/map" aria-label="Map" title="Map">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6.5-5.7 6.5-11A6.5 6.5 0 0 0 5.5 10c0 5.3 6.5 11 6.5 11Z"/><circle cx="12" cy="10" r="2.3"/></svg>
     </a>
-    <a class="rail-item" href="#queue-panel" aria-label="Work queue" title="Work queue">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
-    </a>
-    <a class="rail-item" href="#charts" aria-label="Charts" title="Charts">
+    <a class="rail-item" data-page="reports" href="#/reports" aria-label="Reports" title="Reports">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>
     </a>
-    <a class="rail-item rail-desk" href="#desk" aria-label="Desk" title="Desk">
-      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v11H4z"/><path d="M9 8V6h6v2M4 13h16"/></svg>
+    <a class="rail-item" data-page="about" href="#/about" aria-label="About" title="About">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v6M12 7.5v.5"/></svg>
     </a>
   </nav>
 
@@ -59,6 +63,7 @@
     </header>
 
     <main id="overview">
+      <section class="view" id="view-overview">
       <section class="kpis" aria-label="Key figures">
         <button class="kpi" type="button" id="kpi-open" data-kpi="open">
           <span class="kpi-label">Open cases</span>
@@ -109,6 +114,8 @@
         </div>
       </section>
 
+      <div data-slot="tools">
+      <div id="page-tools">
       <div class="toolbar">
         <label class="field">Ward / borough
           <select id="filter-borough"><option value="">All wards</option></select>
@@ -149,7 +156,9 @@
 
       <p class="notice" id="notice" role="status" aria-live="polite"></p>
 
+      </div>
       <div class="band">
+        <div data-slot="map">
         <section class="panel panel-map" id="map-panel" aria-labelledby="map-title">
           <header class="panel-head">
             <h2 id="map-title">City map</h2>
@@ -158,6 +167,7 @@
           <div class="map" id="map" role="group" aria-label="Borough map"></div>
           <p class="panel-hint">Open cases. Darker is more. Click a borough to filter the screen.</p>
         </section>
+        </div>
 
         <section class="panel panel-queue" id="queue-panel" aria-labelledby="queue-title">
           <header class="panel-head">
@@ -184,7 +194,107 @@
         </section>
       </div>
 
-      <div class="band band-charts" id="charts">
+      </section>
+
+      <section class="view" id="view-cases" hidden>
+        <header class="view-head">
+          <h1>Cases</h1>
+          <p class="panel-hint">Every row in this view. Search, filter, sort by age, priority or ward, and export.</p>
+        </header>
+        <div data-slot="tools"></div>
+        <section class="panel case-page" aria-labelledby="cases-title">
+          <header class="panel-head">
+            <h2 id="cases-title">All cases</h2>
+            <div class="drill-actions">
+              <label class="field inline">Sort
+                <select id="case-sort">
+                  <option value="age">Age, oldest first</option>
+                  <option value="priority">Priority, high first</option>
+                  <option value="ward">Ward, A to Z</option>
+                </select>
+              </label>
+              <span class="panel-meta" id="cases-meta"></span>
+            </div>
+          </header>
+          <div class="table-scroll tall">
+            <table class="case-table">
+              <thead>
+                <tr>
+                  <th scope="col">Key</th>
+                  <th scope="col">Problem</th>
+                  <th scope="col">Agency</th>
+                  <th scope="col">Ward</th>
+                  <th scope="col">Opened</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody id="cases-body"></tbody>
+            </table>
+          </div>
+          <div class="drill-foot">
+            <button id="cases-more" class="button button-ghost" type="button" hidden>Show more rows</button>
+          </div>
+        </section>
+      </section>
+
+      <section class="view" id="view-queue" hidden>
+        <header class="view-head">
+          <h1>Queue</h1>
+          <p class="panel-hint">The priority queue on its own. Highest score first, then the repeat view.</p>
+        </header>
+        <div data-slot="tools"></div>
+        <section class="panel panel-queue-full" aria-labelledby="queue-page-title">
+          <header class="panel-head">
+            <h2 id="queue-page-title">Priority queue</h2>
+            <span class="panel-meta" id="queue-page-meta"></span>
+          </header>
+          <div class="queue-scroll tall">
+            <table class="queue-table">
+              <thead>
+                <tr>
+                  <th scope="col">Case</th>
+                  <th scope="col">Problem</th>
+                  <th scope="col">Ward</th>
+                  <th scope="col">Owner</th>
+                  <th scope="col">Due</th>
+                  <th scope="col">Priority</th>
+                  <th scope="col"><span class="visually-hidden">Open</span></th>
+                </tr>
+              </thead>
+              <tbody id="queue-page-body"></tbody>
+            </table>
+          </div>
+          <p class="panel-hint">Click a row to open the case panel. Every count opens its rows.</p>
+        </section>
+        <div data-slot="repeat"></div>
+      </section>
+
+      <section class="view" id="view-map" hidden>
+        <header class="view-head">
+          <h1>Map</h1>
+          <p class="panel-hint">Open cases by ward. The same drawing as the overview, with more room.</p>
+        </header>
+        <div data-slot="tools"></div>
+        <div class="band band-mapfull">
+          <div data-slot="map"></div>
+          <aside class="panel map-numbers" aria-labelledby="map-numbers-title">
+            <header class="panel-head">
+              <h2 id="map-numbers-title">Numbers beside the map</h2>
+              <span class="panel-meta" id="map-numbers-meta"></span>
+            </header>
+            <ol class="rank-list" id="map-numbers-list"></ol>
+            <p class="panel-hint">Open cases by ward. Click one to filter the screen.</p>
+          </aside>
+        </div>
+      </section>
+
+      <section class="view" id="view-reports" hidden>
+        <header class="view-head">
+          <h1>Reports</h1>
+          <p class="panel-hint">The three charts on their own rows, wider. Print this page for a short report.</p>
+          <button id="print-report" class="button button-solid" type="button">Print</button>
+        </header>
+        <div class="band band-charts" id="charts">
         <section class="panel" aria-labelledby="borough-title">
           <header class="panel-head">
             <h2 id="borough-title">Open by borough</h2>
@@ -213,7 +323,50 @@
         </section>
       </div>
 
-      <section class="panel panel-repeat" id="repeat-panel" aria-labelledby="repeat-title">
+      </section>
+
+      <section class="view" id="view-about" hidden>
+        <header class="view-head">
+          <h1>About Hotspot 311</h1>
+          <p class="panel-hint">A city 311 operations screen for the people who clear the work.</p>
+        </header>
+        <div class="about-grid">
+          <section class="panel about-block">
+            <h2>What this is</h2>
+            <p>Hotspot 311 shows where city service requests pile up. It opens on the five numbers that matter, then lets an officer filter, sort, open a case and close it with proof.</p>
+          </section>
+          <section class="panel about-block">
+            <h2>Who it is for</h2>
+            <p>Ward officers, shift leads and small city teams. One screen for the morning handover and one queue for the day.</p>
+          </section>
+          <section class="panel about-block wide">
+            <h2>How it works, in five steps</h2>
+            <ol class="about-steps">
+              <li>Load the requests. The sample is New York 311. A labelled fictional Indian sample shows the same screen for an Indian city.</li>
+              <li>Count and rank. Five cards, three charts and a repeat view use the same filtered rows.</li>
+              <li>Triage. Age, repeat count and a fixed type weight give each open case a priority, a due date and a plain reason.</li>
+              <li>Work the queue. Open a case, set an owner, add a note and a proof note.</li>
+              <li>Close with proof. No proof means no close. Every step is written to history.</li>
+            </ol>
+          </section>
+          <section class="panel about-block">
+            <h2>Data sources</h2>
+            <p>Live feed: NYC Open Data, 311 Service Requests. Sample file: 8,000 New York rows from 4 to 30 August 2026. Indian sample: 400 fictional rows for the city of Nagar. The database holds the desk records.</p>
+          </section>
+          <section class="panel about-block">
+            <h2>Team split</h2>
+            <p><strong>Alfin:</strong> product, screens, desk, server. <strong>Arijeet:</strong> data, counts, charts, map.</p>
+          </section>
+          <section class="panel about-block wide">
+            <h2>What is not finished</h2>
+            <p>The map is still the simple area drawing; a proper geographic map is on the way. The English line for Hindi and Marathi text comes from a fixed small dictionary, not a translation service. One city, one desk, one shift.</p>
+          </section>
+        </div>
+      </section>
+
+      <div id="tools-home" hidden></div>
+
+      <section class="panel panel-repeat" id="repeat-panel" hidden aria-labelledby="repeat-title">
         <header class="panel-head">
           <h2 id="repeat-title">Repeat view</h2>
           <span class="panel-meta" id="repeat-meta"></span>

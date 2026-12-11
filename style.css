@@ -1251,3 +1251,16 @@ svg { display: block; }
 .submit-map { width: 100%; height: 180px; border-radius: 6px; border: 1px solid var(--line); margin-top: 8px; }
 .submit-type-buttons { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
 .submit-type-buttons .button { font-size: 12px; }
+
+.landing { position: relative; min-height: 60vh; display: grid; place-items: center; padding: 24px 16px; overflow: hidden; }
+.landing-skyline { position: absolute; inset: 0; width: 100%; height: 100%; color: var(--muted); pointer-events: none; }
+.landing-card { position: relative; z-index: 1; max-width: 720px; width: 100%; padding: 32px 28px; border-radius: 18px; background: var(--panel, rgba(20,24,32,0.55)); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); border: 1px solid var(--line, rgba(255,255,255,0.08)); text-align: center; }
+.landing-eyebrow { margin: 0 0 6px; font-size: 12px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); }
+.landing-title { margin: 0 0 10px; font-size: 28px; line-height: 1.2; }
+.landing-line { margin: 0 0 20px; color: var(--muted); font-size: 15px; }
+.landing-doors { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.door { display: block; padding: 18px 16px; border-radius: 14px; border: 1px solid var(--line, rgba(255,255,255,0.1)); background: var(--panel-2, rgba(255,255,255,0.04)); text-decoration: none; color: var(--text); transition: transform 0.12s ease, border-color 0.12s ease; }
+.door:hover { transform: translateY(-2px); border-color: var(--accent-line, rgba(255,255,255,0.25)); }
+.door strong { display: block; font-size: 16px; margin-bottom: 4px; }
+.door span { color: var(--muted); font-size: 13px; }
+@media (max-width: 600px) { .landing-doors { grid-template-columns: 1fr; } .landing-title { font-size: 22px; } }

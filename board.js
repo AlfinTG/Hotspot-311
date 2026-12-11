@@ -39,7 +39,7 @@ const state = {
   theme: "dark",
   customCity: null,
   askRows: null,
-  page: "overview",
+  page: "home",
   caseSort: "age",
   casesLimit: 50,
 };
@@ -2239,7 +2239,7 @@ async function boot() {
   const route = parseHash(location.hash);
   state.page = PAGES.includes(route.page) ? route.page : "overview";
   state.filter = cleanFilter(route.filter);
-  if (!location.hash) history.replaceState(null, "", location.pathname + "#/overview");
+  if (!location.hash) history.replaceState(null, "", location.pathname + "#/");
   wire();
   try {
     await loadSample();

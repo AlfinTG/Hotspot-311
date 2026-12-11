@@ -1,9 +1,10 @@
 // Hash routing. Each page has its own address and keeps the filters.
 import {cleanFilter} from "./summary.js";
 
-export const PAGES = ["overview", "cases", "queue", "map", "reports", "submit", "supervisor", "about"];
+export const PAGES = ["home", "overview", "cases", "queue", "map", "reports", "submit", "supervisor", "about"];
 
 export const PAGE_LABELS = {
+  home: "Home",
   overview: "Overview",
   cases: "Cases",
   queue: "Queue",
@@ -20,7 +21,7 @@ const PARAMS = {ward: "borough", type: "problem", status: "status", priority: "p
 export function parseHash(hash) {
   const text = String(hash || "").replace(/^#\/?/, "");
   const [name, query = ""] = text.split("?");
-  const page = PAGES.includes(name) ? name : "overview";
+  const page = name === "" ? "home" : (PAGES.includes(name) ? name : "overview");
   const params = new URLSearchParams(query);
   const filter = {status: "all"};
   for (const [param, key] of Object.entries(PARAMS)) {
@@ -42,5 +43,6 @@ export function hashFor(page, filter = {}) {
   if (active.q) params.set("q", active.q);
   if (active.owner) params.set("owner", active.owner);
   const query = params.toString();
+  if (page === "home") return "#/" + (query ? "?" + query : "");
   return "#/" + (PAGES.includes(page) ? page : "overview") + (query ? "?" + query : "");
 }

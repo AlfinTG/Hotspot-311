@@ -1,0 +1,356 @@
+// The API. One service is the only thing that writes records.
+import express from "express";
+import {query, withClient, databaseConfigured} from "./db.js";
+import {seedFromCsv} from "./seed.js";
+
+export const api = express.Router();
+
+const wrap = handler => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next);
+const text = value => (typeof value === "string" ? value.trim() : "");
+
+function buildWhere(source) {
+  const where = [];
+  const params = [];
+  const borough = text(source.borough);
+  const problem = text(source.problem);
+  const status = text(source.status);
+  const day = text(source.day);
+
+  if (borough) {
+    params.push(borough);
+    where.push("borough = $" + params.length);
+  }
+  if (problem) {
+    params.push(problem);
+    where.push("problem = $" + params.length);
+  }
+  if (status === "open") where.push("closed is null");
+  if (status === "closed") where.push("closed is not null");
+  if (day && /^\d{4}-\d{2}-\d{2}$/.test(day)) {
+    params.push(day);
+    where.push("opened >= $" + params.length + "::date and opened < ($" + params.length + "::date + interval '1 day')");
+  }
+  return {
+    whereSql: where.length ? "where " + where.join(" and ") : "",
+    params,
+    filter: {borough, problem, status: status === "open" || status === "closed" ? status : "all", day},
+  };
+}
+
+function rankRows(rows, nameKey) {
+  return rows.sort((left, right) => {
+    if (left[nameKey] === "Unknown" && right[nameKey] !== "Unknown") return 1;
+    if (right[nameKey] === "Unknown" && left[nameKey] !== "Unknown") return -1;
+    return right.open - left.open || right.total - left.total ||
+      String(left[nameKey]).localeCompare(String(right[nameKey]));
+  });
+}
+
+function topProblem(entries) {
+  let best = null;
+  for (const entry of entries) {
+    if (!best || entry.total > best.total ||
+      (entry.total === best.total && entry.problem.localeCompare(best.problem) < 0)) {
+      best = entry;
+    }
+  }
+  return best;
+}
+
+api.get("/health", wrap(async (req, res) => {
+  if (!databaseConfigured()) {
+    return res.json({ok: true, db: false, detail: "DATABASE_URL is not set."});
+  }
+  try {
+    await query("select 1");
+    res.json({ok: true, db: true});
+  } catch (error) {
+    res.json({ok: true, db: false, detail: "The database did not answer: " + error.message});
+  }
+}));
+
+api.post("/seed", wrap(async (req, res) => {
+  const result = await seedFromCsv();
+  res.json({ok: true, ...result});
+}));
+
+api.get("/summary", wrap(async (req, res) => {
+  const {whereSql, params, filter} = buildWhere(req.query);
+
+  const dayWhere = whereSql ? whereSql + " and opened is not null" : "where opened is not null";
+
+  const [totalsResult, boroughResult, groupedResult, problemResult, dayResult] = await Promise.all([
+    query(
+      "select count(*)::int as total," +
+      " count(*) filter (where closed is null)::int as open," +
+      " count(*) filter (where closed is not null)::int as closed," +
+      " percentile_cont(0.5) within group (order by extract(epoch from (closed - opened)) / 3600.0)" +
+      "   filter (where closed is not null and closed >= opened) as median_hours" +
+      " from cases " + whereSql,
+      params,
+    ),
+    query(
+      "select borough, count(*)::int as total," +
+      " count(*) filter (where closed is null)::int as open," +
+      " count(*) filter (where closed is not null)::int as closed" +
+      " from cases " + whereSql + " group by borough",
+      params,
+    ),
+    query(
+      "select borough, problem, count(*)::int as total," +
+      " count(*) filter (where closed is null)::int as open" +
+      " from cases " + whereSql + " group by borough, problem",
+      params,
+    ),
+    query(
+      "select problem, count(*)::int as total," +
+      " count(*) filter (where closed is null)::int as open," +
+      " count(*) filter (where closed is not null)::int as closed" +
+      " from cases " + whereSql + " group by problem",
+      params,
+    ),
+    query(
+      "select to_char(opened at time zone 'UTC', 'YYYY-MM-DD') as day," +
+      " count(*)::int as total," +
+      " count(*) filter (where closed is null)::int as open" +
+      " from cases " + dayWhere + " group by 1 order by 1",
+      params,
+    ),
+  ]);
+
+  const totalsRow = totalsResult.rows[0];
+  const total = totalsRow.total;
+  const medianHours = totalsRow.median_hours === null ? null : Number(totalsRow.median_hours);
+
+  const groupedByBorough = new Map();
+  for (const row of groupedResult.rows) {
+    const list = groupedByBorough.get(row.borough) || [];
+    list.push(row);
+    groupedByBorough.set(row.borough, list);
+  }
+
+  const byBorough = rankRows(boroughResult.rows.map(row => {
+    const top = topProblem(groupedByBorough.get(row.borough) || []);
+    return {
+      borough: row.borough,
+      total: row.total,
+      open: row.open,
+      closed: row.closed,
+      share: total ? row.total / total : 0,
+      topProblem: top ? top.problem : "",
+      topProblemCount: top ? top.total : 0,
+    };
+  }), "borough");
+
+  const byProblem = rankRows(problemResult.rows.map(row => ({
+    problem: row.problem,
+    total: row.total,
+    open: row.open,
+    closed: row.closed,
+    share: total ? row.total / total : 0,
+  })), "problem");
+
+  res.json({
+    source: "database",
+    filter,
+    totals: {total, open: totalsRow.open, closed: totalsRow.closed, medianCloseHours: medianHours},
+    byBorough,
+    byProblem,
+    byDay: dayResult.rows,
+  });
+}));
+
+api.get("/cases", wrap(async (req, res) => {
+  const {whereSql, params} = buildWhere(req.query);
+  const limit = Math.min(500, Math.max(1, Number(req.query.limit) || 50));
+  const offset = Math.max(0, Number(req.query.offset) || 0);
+  const direction = req.query.sort === "opened_asc" ? "asc" : "desc";
+
+  const totalResult = await query("select count(*)::int as n from cases " + whereSql, params);
+  const rowsResult = await query(
+    "select key, opened, closed, agency, problem, borough, status from cases " + whereSql +
+    " order by opened " + direction + " nulls last, key" +
+    " limit $" + (params.length + 1) + " offset $" + (params.length + 2),
+    [...params, limit, offset],
+  );
+  res.json({total: totalResult.rows[0].n, rows: rowsResult.rows});
+}));
+
+api.get("/cases/:key", wrap(async (req, res) => {
+  const key = req.params.key;
+  const found = await query(
+    "select key, opened, closed, agency, problem, borough, status, source from cases where key = $1",
+    [key],
+  );
+  if (!found.rowCount) {
+    return res.status(404).json({error: "That case is not in the database."});
+  }
+  const [works, proofs, history] = await Promise.all([
+    query(
+      "select id, case_key, owner, state, due, opened_by, closed_at from work_items" +
+      " where case_key = $1 order by id",
+      [key],
+    ),
+    query(
+      "select p.id, p.work_item_id, p.note, p.\"by\" as by, p.at from proof p" +
+      " join work_items w on w.id = p.work_item_id where w.case_key = $1 order by p.id",
+      [key],
+    ),
+    query(
+      "select id, case_key, work_item_id, action, old_state, new_state, note, \"by\" as by, at" +
+      " from history where case_key = $1 order by at desc, id desc",
+      [key],
+    ),
+  ]);
+  const byWork = new Map(works.rows.map(row => [row.id, []]));
+  for (const row of proofs.rows) {
+    const list = byWork.get(row.work_item_id);
+    if (list) list.push(row);
+  }
+  res.json({
+    case: found.rows[0],
+    workItems: works.rows.map(row => ({...row, proofs: byWork.get(row.id) || []})),
+    history: history.rows,
+  });
+}));
+
+api.post("/work-items", wrap(async (req, res) => {
+  const body = req.body || {};
+  const caseKey = text(body.case_key);
+  const owner = text(body.owner);
+  const openedBy = text(body.opened_by) || "Desk officer";
+  const due = text(body.due);
+  if (!caseKey) return res.status(400).json({error: "Choose a case first."});
+  if (!owner) return res.status(400).json({error: "Add an owner for this work item."});
+  if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) {
+    return res.status(400).json({error: "The due date must look like 2026-12-18."});
+  }
+  const exists = await query("select 1 from cases where key = $1", [caseKey]);
+  if (!exists.rowCount) return res.status(404).json({error: "That case is not in the database."});
+
+  const created = await withClient(async client => {
+    const inserted = await client.query(
+      "insert into work_items (case_key, owner, state, due, opened_by) values ($1,$2,'open',$3,$4) returning *",
+      [caseKey, owner, due || null, openedBy],
+    );
+    const item = inserted.rows[0];
+    await client.query(
+      "insert into history (case_key, work_item_id, action, old_state, new_state, note, \"by\")" +
+      " values ($1,$2,'work_item_opened',null,'open',$3,$4)",
+      [caseKey, item.id, "Owner " + owner + (due ? ", due " + due : ""), openedBy],
+    );
+    return item;
+  });
+  res.status(201).json(created);
+}));
+
+api.patch("/work-items/:id", wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({error: "That work item id is not valid."});
+  const body = req.body || {};
+
+  const found = await query("select * from work_items where id = $1", [id]);
+  if (!found.rowCount) return res.status(404).json({error: "That work item is not in the database."});
+  const before = found.rows[0];
+
+  const owner = body.owner === undefined ? before.owner : text(body.owner);
+  const state = body.state === undefined ? before.state : text(body.state);
+  const due = body.due === undefined ? before.due : (text(body.due) || null);
+
+  if (!owner) return res.status(400).json({error: "A work item needs an owner."});
+  if (!/^[a-z_]{2,24}$/.test(state)) return res.status(400).json({error: "Use a short state such as open or in_progress."});
+  if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) {
+    return res.status(400).json({error: "The due date must look like 2026-12-18."});
+  }
+  if (state === "closed" && before.state !== "closed") {
+    const proofs = await query("select count(*)::int as n from proof where work_item_id = $1", [id]);
+    if (!proofs.rows[0].n) {
+      return res.status(400).json({error: "Add a proof note before you close this case."});
+    }
+  }
+
+  const updated = await withClient(async client => {
+    const result = await client.query(
+      "update work_items set owner = $2, state = $3, due = $4 where id = $1 returning *",
+      [id, owner, state, due],
+    );
+    await client.query(
+      "insert into history (case_key, work_item_id, action, old_state, new_state, note, \"by\")" +
+      " values ($1,$2,'work_item_updated',$3,$4,$5,$6)",
+      [before.case_key, id, before.state, state, text(body.note) || null, text(body.by) || "Desk officer"],
+    );
+    return result.rows[0];
+  });
+  res.json(updated);
+}));
+
+api.post("/work-items/:id/proof", wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({error: "That work item id is not valid."});
+  const body = req.body || {};
+  const note = text(body.note);
+  const by = text(body.by) || "Desk officer";
+  if (!note) return res.status(400).json({error: "Write a short proof note first."});
+  if (note.length > 2000) return res.status(400).json({error: "Keep the proof note under 2000 characters."});
+
+  const found = await query("select * from work_items where id = $1", [id]);
+  if (!found.rowCount) return res.status(404).json({error: "That work item is not in the database."});
+  const item = found.rows[0];
+
+  const created = await withClient(async client => {
+    const inserted = await client.query(
+      "insert into proof (work_item_id, note, \"by\") values ($1,$2,$3) returning *",
+      [id, note, by],
+    );
+    await client.query(
+      "insert into history (case_key, work_item_id, action, old_state, new_state, note, \"by\")" +
+      " values ($1,$2,'proof_added',$3,$3,$4,$5)",
+      [item.case_key, id, item.state, note, by],
+    );
+    return inserted.rows[0];
+  });
+  res.status(201).json(created);
+}));
+
+api.post("/work-items/:id/close", wrap(async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id < 1) return res.status(400).json({error: "That work item id is not valid."});
+  const body = req.body || {};
+  const by = text(body.by) || "Desk officer";
+
+  const found = await query("select * from work_items where id = $1", [id]);
+  if (!found.rowCount) return res.status(404).json({error: "That work item is not in the database."});
+  const item = found.rows[0];
+  if (item.state === "closed") {
+    return res.status(400).json({error: "This work item is already closed."});
+  }
+  const proofs = await query("select count(*)::int as n from proof where work_item_id = $1", [id]);
+  if (!proofs.rows[0].n) {
+    return res.status(400).json({error: "Add a proof note before you close this case."});
+  }
+
+  const closed = await withClient(async client => {
+    const result = await client.query(
+      "update work_items set state = 'closed', closed_at = now() where id = $1 returning *",
+      [id],
+    );
+    await client.query(
+      "insert into history (case_key, work_item_id, action, old_state, new_state, note, \"by\")" +
+      " values ($1,$2,'closed',$3,'closed',$4,$5)",
+      [item.case_key, id, item.state, text(body.note) || "(with proof)", by],
+    );
+    return result.rows[0];
+  });
+  res.json(closed);
+}));
+
+api.get("/history", wrap(async (req, res) => {
+  const key = text(req.query.case);
+  if (!key) return res.status(400).json({error: "Add a case key to the history request."});
+  const result = await query(
+    "select id, case_key, work_item_id, action, old_state, new_state, note, \"by\" as by, at" +
+    " from history where case_key = $1 order by at desc, id desc",
+    [key],
+  );
+  res.json({case: key, history: result.rows});
+}));

@@ -35,12 +35,28 @@ test("page loads from the sample with no server database (P1 to P7 regions)", as
   assert.equal(css.status, 200);
 });
 
-test("GET /api/health says the page must use the file", async () => {
+test("PART B GET /api/health says db false and the page uses the file", async () => {
   const {status, body} = await json("/api/health");
   assert.equal(status, 200);
   assert.equal(body.ok, true);
   assert.equal(body.db, false);
+  assert.equal(typeof body.db, "boolean");
   assert.match(body.detail, /DATABASE_URL/);
+});
+
+test("PART B the page, CSS, JS and CSV still answer without a database", async () => {
+  for (const file of ["/", "/style.css", "/panel.css", "/board.js", "/data/requests.csv", "/data/requests-india.csv"]) {
+    const response = await fetch(base + file);
+    assert.equal(response.status, 200, file + " answers 200");
+  }
+});
+
+test("PART B the desk answers one plain line, not an error screen", async () => {
+  for (const pathname of ["/api/summary", "/api/queue", "/api/cases?limit=1"]) {
+    const {status, body} = await json(pathname);
+    assert.equal(status, 503);
+    assert.equal(body.error, "The database is not connected.");
+  }
 });
 
 test("GET /api/summary answers 503 and a plain line, never an error screen", async () => {

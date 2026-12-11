@@ -443,6 +443,25 @@ api.post("/work-items/:id/close", wrap(async (req, res) => {
   res.json(closed);
 }));
 
+api.post("/cases/:key/note", wrap(async (req, res) => {
+  const key = text(req.params.key);
+  const note = text((req.body || {}).note);
+  const by = text((req.body || {}).by) || "Desk officer";
+  if (!key) return res.status(400).json({error: "Choose a case first."});
+  if (!note) return res.status(400).json({error: "Write a short note first."});
+  if (note.length > 2000) return res.status(400).json({error: "Keep the note under 2000 characters."});
+  const exists = await query("select 1 from cases where key = $1", [key]);
+  if (!exists.rowCount) return res.status(404).json({error: "That case is not in the database."});
+  const created = await withClient(async client => {
+    const inserted = await client.query(
+      "insert into history (case_key, action, note, \"by\") values ($1,'note_added',$2,$3) returning *",
+      [key, note, by],
+    );
+    return inserted.rows[0];
+  });
+  res.status(201).json(created);
+}));
+
 api.get("/history", wrap(async (req, res) => {
   const key = text(req.query.case);
   if (!key) return res.status(400).json({error: "Add a case key to the history request."});

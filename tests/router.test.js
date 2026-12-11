@@ -1,0 +1,53 @@
+// PART B: each page has an address and the filters travel with it.
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import path from "node:path";
+import {fileURLToPath} from "node:url";
+
+import {PAGES, PAGE_LABELS, parseHash, hashFor} from "../router.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+
+test("PART B every page has an address", () => {
+  assert.deepEqual(PAGES, ["overview", "cases", "queue", "map", "reports", "about"]);
+  for (const page of PAGES) assert.ok(PAGE_LABELS[page]);
+  assert.equal(parseHash("#/queue").page, "queue");
+  assert.equal(parseHash("#/about").page, "about");
+  assert.equal(parseHash("").page, "overview");
+  assert.equal(parseHash("#/nope").page, "overview");
+});
+
+test("PART B a copied address opens the page with its filters", () => {
+  const route = parseHash("#/cases?ward=Ward%204&status=Open&priority=High&type=Water%20Leak");
+  assert.equal(route.page, "cases");
+  assert.equal(route.filter.borough, "Ward 4");
+  assert.equal(route.filter.status, "open");
+  assert.equal(route.filter.priority, "High");
+  assert.equal(route.filter.problem, "Water Leak");
+});
+
+test("PART B the address is built from the page and the filters", () => {
+  const hash = hashFor("cases", {borough: "Ward 4", status: "open", priority: "High"});
+  assert.ok(hash.startsWith("#/cases?"));
+  const route = parseHash(hash);
+  assert.equal(route.page, "cases");
+  assert.equal(route.filter.borough, "Ward 4");
+  assert.equal(route.filter.status, "open");
+  assert.equal(route.filter.priority, "High");
+  assert.equal(hashFor("queue", {}), "#/queue");
+  assert.equal(hashFor("nope", {}), "#/overview");
+  assert.equal(parseHash("#/map?q=leak").filter.q, "leak");
+});
+
+test("PART B the page has six views and six rail links", async () => {
+  const page = await fs.readFile(path.resolve(here, "../index.html"), "utf8");
+  for (const id of PAGES) assert.ok(page.includes('id="view-' + id + '"'), "the page has " + id);
+  for (const name of PAGES) {
+    assert.ok(page.includes('data-page="' + name + '"'), "the rail has " + name);
+  }
+  assert.ok(page.includes("id=\"cases-body\""));
+  assert.ok(page.includes("id=\"queue-page-body\""));
+  assert.ok(page.includes("id=\"map-numbers-list\""));
+  assert.ok(page.includes("id=\"print-report\""));
+});

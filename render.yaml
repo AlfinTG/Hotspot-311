@@ -1,0 +1,12 @@
+services:
+  - type: web
+    name: hotspot-311
+    runtime: node
+    branch: main
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: DATABASE_URL
+        sync: false

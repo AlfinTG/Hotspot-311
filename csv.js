@@ -65,9 +65,10 @@ export function readRequests(text) {
   if (!header) return [];
   const names = header.map(name => name.trim().toLowerCase());
   const index = Object.fromEntries(Object.entries(columns).map(([field, aliases]) => {
-    const position = names.findIndex(name => aliases.includes(name));
-    if (position === -1) throw new Error("Missing column: " + aliases[0]);
-    return [field, position];
+    const matches = names.reduce((acc, name, idx) => (aliases.includes(name) ? [...acc, idx] : acc), []);
+    if (matches.length === 0) throw new Error("Missing column: " + aliases[0]);
+    if (matches.length > 1) throw new Error("Duplicate column: " + aliases[0]);
+    return [field, matches[0]];
   }));
   return records.map((fields, row) => {
     if (fields.length !== header.length) {

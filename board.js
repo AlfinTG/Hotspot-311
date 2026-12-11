@@ -1,161 +1,982 @@
+// The page controller. Plain browser JavaScript, no build step.
 import {readRequests} from "./csv.js";
-import {byBorough, daily, distinct, meanElapsed, prepare} from "./counts.js";
-import {boroughChart, dayChart} from "./charts.js";
+import {normalizeCase, formatDay, formatDateTime, isOpen} from "./normalize.js";
+import {answerFor, buildSummary, cleanFilter, filterCases} from "./summary.js";
+import {
+  formatCount, prettyName, renderAgeBands, renderBoroughs, renderMap, renderProblems,
+} from "./visuals.js";
+import {fetchLive, LIVE_TIMEOUT_MS} from "./live.js";
+import {readIndia} from "./india.js";
 
-const byId = id => document.getElementById(id);
-const numbers = new Intl.NumberFormat("en-US");
-const pageSize = 12;
-const borough = byId("borough");
-const problem = byId("problem");
-const upload = byId("upload");
-let requests = [];
-let currentPage = 0;
-let loadVersion = 0;
-let sortField = "createdStamp";
-let sortDirection = -1;
-const sortButtons = [...document.querySelectorAll("[data-sort]")];
+const $ = id => document.getElementById(id);
+const PAGE = 200;
 
-function compareRows(left, right) {
-  const a = left[sortField];
-  const b = right[sortField];
-  if (a === b) return left.id.localeCompare(right.id);
-  if (a === null || a === "") return 1;
-  if (b === null || b === "") return -1;
-  const step = typeof a === "number" ? a - b : a.localeCompare(b);
-  return step * sortDirection;
+const state = {
+  cases: [],
+  sampleCases: null,
+  source: "sample",
+  server: false,
+  filter: cleanFilter({status: "all"}),
+  summary: null,
+  queue: [],
+  drill: null,
+  drillSort: "opened_desc",
+  deskKey: null,
+  deskNote: null,
+  showAllProblems: false,
+};
+
+const number = value => Number(value || 0).toLocaleString("en-US");
+const dayShort = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC", day: "numeric", month: "short",
+});
+
+function abortAfter(milliseconds) {
+  const controller = new AbortController();
+  setTimeout(() => controller.abort(), milliseconds);
+  return controller.signal;
 }
 
-function updateSortLabels() {
-  for (const button of sortButtons) {
-    const header = button.closest("th");
-    if (button.dataset.sort === sortField) {
-      header.setAttribute("aria-sort", sortDirection === 1 ? "ascending" : "descending");
-    } else {
-      header.removeAttribute("aria-sort");
-    }
+function setNotice(text, warning = false) {
+  const line = $("notice");
+  line.textContent = text || "";
+  line.classList.toggle("is-warning", Boolean(warning) && Boolean(text));
+}
+
+function filterParams(extra = {}) {
+  const params = new URLSearchParams();
+  const {borough, problem, status, q, age, owner, due, closedDay} = state.filter;
+  if (borough) params.set("borough", borough);
+  if (problem) params.set("problem", problem);
+  if (status !== "all") params.set("status", status);
+  if (q) params.set("q", q);
+  if (age) params.set("age", age);
+  if (owner) params.set("owner", owner);
+  if (due) params.set("due", due);
+  if (closedDay) params.set("closedDay", closedDay);
+  for (const [key, value] of Object.entries(extra)) params.set(key, String(value));
+  return params;
+}
+
+function scopeParams() {
+  const params = filterParams();
+  params.delete("status");
+  return params;
+}
+
+/* ---------- loading ---------- */
+
+function fillSelects() {
+  const options = buildSummary(state.cases, {});
+  $("filter-borough").replaceChildren(new Option("All boroughs", ""));
+  for (const entry of options.byBorough) $("filter-borough").add(new Option(entry.borough, entry.borough));
+  $("filter-problem").replaceChildren(new Option("All problems", ""));
+  for (const entry of options.byProblem) $("filter-problem").add(new Option(prettyName(entry.problem), entry.problem));
+  $("filter-borough").value = state.filter.borough;
+  $("filter-problem").value = state.filter.problem;
+}
+
+function localQueue() {
+  const scope = {...state.filter, status: "open", owner: "", due: "", closedDay: ""};
+  return filterCases(state.cases, scope)
+    .sort((left, right) => (left.opened || 0) - (right.opened || 0))
+    .slice(0, 20)
+    .map(item => ({
+      key: item.key,
+      problem: item.problem,
+      agency: item.agency,
+      borough: item.borough,
+      owner: "",
+      due: null,
+      state: "Open",
+      pastDue: false,
+    }));
+}
+
+function setCases(cases, source, label) {
+  state.cases = cases;
+  state.source = source;
+  state.filter = cleanFilter({status: state.filter.status});
+  state.drill = null;
+  state.deskKey = null;
+  state.showAllProblems = false;
+  $("source-name")?.replaceChildren(label);
+  $("crumb-view").textContent = source === "live" ? "Live feed" : "City Overview";
+  $("dataset-note").hidden = source !== "india";
+  $("india-button").textContent = source === "india" ? "Back to New York" : "Load Indian sample";
+  hideDrill();
+  $("desk").hidden = true;
+  fillSelects();
+  state.summary = buildSummary(state.cases, state.filter);
+  state.queue = localQueue();
+  render();
+  void label;
+}
+
+async function loadIndia() {
+  if (state.source === "india") {
+    await loadSample();
+    await checkServer();
+    return;
+  }
+  try {
+    const response = await fetch("data/requests-india.csv", {signal: abortAfter(10000)});
+    if (!response.ok) throw new Error("Could not open the Indian sample.");
+    const cases = readIndia(await response.text());
+    if (!cases.length) throw new Error("The Indian sample has no readable rows.");
+    state.server = false;
+    setCases(cases, "india", "Indian sample");
+    $("crumb-view").textContent = "Nagar · City Overview";
+    setNotice("Sample data — fictional city of Nagar. 400 requests across 12 wards.");
+  } catch (error) {
+    setNotice(error.message, true);
   }
 }
 
-for (const button of sortButtons) {
-  button.addEventListener("click", () => {
-    const field = button.dataset.sort;
-    if (field === sortField) {
-      sortDirection *= -1;
-    } else {
-      sortField = field;
-      sortDirection = 1;
+async function loadSample() {
+  const response = await fetch("data/requests.csv", {signal: abortAfter(10000)});
+  if (!response.ok) throw new Error("Could not open the sample file.");
+  const text = await response.text();
+  const cases = readRequests(text)
+    .map(row => normalizeCase(row, "sample"))
+    .filter(item => item.key && item.opened !== null);
+  if (!cases.length) throw new Error("The sample file has no readable rows.");
+  state.sampleCases = cases;
+  setCases(cases, "sample", "Sample file");
+}
+
+async function fetchJson(path, milliseconds = 8000) {
+  const response = await fetch(path, {signal: abortAfter(milliseconds)});
+  if (!response.ok) throw new Error("The server did not answer.");
+  return response.json();
+}
+
+async function loadServerData() {
+  const [summary, queue] = await Promise.all([
+    fetchJson("/api/summary?" + filterParams()),
+    fetchJson("/api/queue?" + scopeParams()),
+  ]);
+  state.summary = summary;
+  state.queue = queue.rows || [];
+}
+
+async function checkServer() {
+  try {
+    const health = await fetchJson("/api/health", 4000);
+    if (!health.db) {
+      state.server = false;
+      setNotice("Showing the sample file. The database is not connected.");
+      return;
     }
-    updateSortLabels();
-    newView();
+    state.server = true;
+    await loadServerData();
+    render();
+    setNotice("Counts and the work queue come from the database.");
+  } catch {
+    state.server = false;
+    state.summary = buildSummary(state.cases, state.filter);
+    state.queue = localQueue();
+    render();
+    setNotice("Showing the sample file. The server is not reachable.");
+  }
+}
+
+async function refresh({drill = Boolean(state.drill) && !$("drill").hidden, reset = true} = {}) {
+  if (reset) state.drill = null;
+  if (state.server) {
+    try {
+      await loadServerData();
+    } catch {
+      state.server = false;
+      state.summary = buildSummary(state.cases, state.filter);
+      state.queue = localQueue();
+      setNotice("Showing the sample file. The server is not reachable.");
+    }
+  } else {
+    state.summary = buildSummary(state.cases, state.filter);
+    state.queue = localQueue();
+  }
+  render();
+  if (drill) await openDrill(false);
+  else if (reset) hideDrill();
+}
+
+/* ---------- render ---------- */
+
+function render() {
+  const summary = state.summary || buildSummary(state.cases, state.filter);
+  paintAnswer(summary);
+  paintKpis(summary);
+  paintMap(summary);
+  paintQueue(summary);
+  paintBoroughs(summary);
+  paintProblems(summary);
+  paintAge(summary);
+  paintControls(summary);
+}
+
+function paintAnswer(summary) {
+  const answer = answerFor(summary, state.filter);
+  $("answer").textContent = answer.lead;
+  $("answer-detail").textContent = answer.detail;
+}
+
+function referenceShort(summary) {
+  if (!summary.asOf) return "the last row";
+  return dayShort.format(new Date(summary.asOf));
+}
+
+function formatAge(days) {
+  if (days === null || days === undefined) return "—";
+  return (days >= 10 ? Math.round(days) : Math.round(days * 10) / 10) + " d";
+}
+
+function paintKpis(summary) {
+  const {open, closedOnReference, medianAgeDays, pastDue, noOwner} = summary.insights;
+  const reference = referenceShort(summary);
+  $("value-open").textContent = number(open);
+  $("hint-open").textContent = number(summary.totals.total) + " rows in view";
+
+  $("value-past").textContent = pastDue === null ? "—" : number(pastDue);
+  $("hint-past").textContent = pastDue === null ? "Desk offline" : "due before " + reference;
+  $("kpi-past-due").classList.toggle("is-idle", pastDue === null);
+
+  $("value-owner").textContent = noOwner === null ? "—" : number(noOwner);
+  $("hint-owner").textContent = noOwner === null ? "Desk offline" : "of " + number(open) + " open cases";
+  $("kpi-no-owner").classList.toggle("is-idle", noOwner === null);
+
+  $("value-closed").textContent = number(closedOnReference);
+  $("label-closed").textContent = summary.asOf && isToday(summary.asOf) ? "Closed today" : "Closed " + reference;
+  $("hint-closed").textContent = "latest day in file";
+
+  $("value-age").textContent = formatAge(medianAgeDays);
+  $("hint-age").textContent = "open cases, as of " + reference;
+}
+
+function isToday(iso) {
+  return iso.slice(0, 10) === new Date().toISOString().slice(0, 10);
+}
+
+function paintMap(summary) {
+  const drawn = summary.byBorough.filter(entry => entry.borough !== "Unknown");
+  renderMap($("map"), drawn, {
+    selected: state.filter.borough,
+    measure: "open",
+    onPick: pickBorough,
   });
+  $("map-meta").textContent = drawn.length + " boroughs · " + number(summary.totals.open) + " open";
 }
 
-function selectOptions(select, values, placeholder) {
-  select.replaceChildren(new Option(placeholder, ""));
-  for (const value of values) select.add(new Option(value, value));
-}
+function queueRow(row) {
+  const tr = document.createElement("tr");
+  if (row.pastDue) tr.className = "is-past-due";
+  tr.title = "Open case " + row.key + " at the desk";
+  tr.addEventListener("click", () => openCase(row.key));
 
-function hoursText(hours) {
-  return Number.isFinite(hours) ? hours.toFixed(1) + " h" : "—";
-}
+  const keyCell = document.createElement("td");
+  const key = document.createElement("button");
+  key.type = "button";
+  key.className = "queue-key";
+  key.textContent = row.key;
+  key.addEventListener("click", event => {
+    event.stopPropagation();
+    openCase(row.key);
+  });
+  keyCell.append(key);
 
-function requestRow(request) {
-  const row = document.createElement("tr");
-  const cells = [
-    request.id, request.created, request.problem, request.borough, request.agency,
-    request.status, hoursText(request.elapsed),
-  ];
-  for (const value of cells) {
-    const cell = document.createElement("td");
-    cell.textContent = value || "—";
-    row.append(cell);
+  const problem = document.createElement("td");
+  problem.textContent = prettyName(row.problem) || "Not stated";
+  const borough = document.createElement("td");
+  borough.textContent = row.borough || "Unknown";
+  const owner = document.createElement("td");
+  owner.className = row.owner ? "queue-owner" : "queue-missing";
+  owner.textContent = row.owner || "Unassigned";
+  const due = document.createElement("td");
+  if (row.due) {
+    due.textContent = row.due.slice(0, 10);
+    if (row.pastDue) due.className = "past-flag";
+  } else {
+    due.className = "queue-missing";
+    due.textContent = "—";
   }
-  return row;
+  const stateCell = document.createElement("td");
+  const tag = document.createElement("span");
+  tag.className = "status-tag " + (row.state === "closed" ? "is-closed" : "is-open");
+  tag.textContent = (row.state || "open").replaceAll("_", " ");
+  stateCell.append(tag);
+  const arrow = document.createElement("td");
+  arrow.className = "queue-arrow";
+  arrow.textContent = "→";
+
+  tr.append(keyCell, problem, borough, owner, due, stateCell, arrow);
+  return tr;
 }
 
-function showTable(visible) {
-  const pages = Math.max(1, Math.ceil(visible.length / pageSize));
-  currentPage = Math.max(0, Math.min(currentPage, pages - 1));
-  const first = currentPage * pageSize;
-  const rows = [...visible].sort(compareRows).slice(first, first + pageSize).map(requestRow);
-  if (!rows.length) {
-    const row = document.createElement("tr");
+function paintQueue(summary) {
+  const body = $("queue-body");
+  body.replaceChildren();
+  if (!state.queue.length) {
+    const tr = document.createElement("tr");
     const cell = document.createElement("td");
     cell.colSpan = 7;
     cell.className = "no-data";
-    cell.textContent = "No requests to show.";
+    cell.textContent = "No open cases in this view.";
+    tr.append(cell);
+    body.append(tr);
+  } else {
+    for (const row of state.queue) body.append(queueRow(row));
+  }
+  const past = state.queue.filter(row => row.pastDue).length;
+  $("queue-meta").textContent = state.queue.length + " shown · " + number(summary.totals.open) +
+    " open" + (past ? " · " + past + " past due" : "");
+}
+
+function paintBoroughs(summary) {
+  renderBoroughs($("borough-list"), summary.byBorough.filter(entry => entry.borough !== "Unknown"), {
+    selected: state.filter.borough,
+    measure: "open",
+    onPick: pickBorough,
+  });
+  $("borough-meta").textContent = number(summary.totals.open) + " open";
+  const named = summary.byBorough.filter(entry => entry.borough !== "Unknown");
+  const lead = named[0];
+  $("borough-hint").textContent = lead && summary.totals.open
+    ? lead.borough + " holds " + Math.round(lead.open / summary.totals.open * 100) +
+      "% of the open cases in this view."
+    : "No open cases in this view.";
+}
+
+function paintProblems(summary) {
+  const all = summary.byProblem;
+  const shown = state.showAllProblems ? all : all.slice(0, 10);
+  renderProblems($("problem-list"), shown, {
+    selected: state.filter.problem,
+    measure: "open",
+    onPick: pickProblem,
+  });
+  $("problem-meta").textContent = shown.length + " of " + all.length + " · " + number(summary.totals.open) + " open";
+  const button = $("show-all-problems");
+  button.hidden = all.length <= 10;
+  button.textContent = state.showAllProblems ? "Show the top ten" : "Show all " + all.length + " problem types";
+}
+
+function paintAge(summary) {
+  renderAgeBands($("age-chart"), summary.byAge, {
+    selected: state.filter.age,
+    onPick: pickAge,
+  });
+  const total = summary.byAge.reduce((sum, entry) => sum + entry.total, 0);
+  $("age-meta").textContent = number(total) + " open";
+  $("age-hint").textContent = "Ages run to " + referenceShort(summary) + ", the newest row in the file.";
+}
+
+function paintControls(summary) {
+  $("filter-borough").value = state.filter.borough;
+  $("filter-problem").value = state.filter.problem;
+  $("filter-status").value = state.filter.status;
+  $("search").value = state.filter.q;
+  paintChips(summary);
+}
+
+function paintChips() {
+  const chips = $("chips");
+  chips.replaceChildren();
+  const entries = [];
+  if (state.filter.q) entries.push({key: "q", label: "Search: " + state.filter.q});
+  if (state.filter.age) entries.push({key: "age", label: "Age: " + state.filter.age + " days"});
+  if (state.filter.owner === "none") entries.push({key: "owner", label: "No owner"});
+  if (state.filter.due === "past") entries.push({key: "due", label: "Past due"});
+  if (state.filter.closedDay) entries.push({key: "closedDay", label: "Closed " + state.filter.closedDay});
+  for (const entry of entries) {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.append(entry.label);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "×";
+    close.setAttribute("aria-label", "Clear " + entry.label);
+    close.addEventListener("click", () => {
+      state.filter[entry.key] = "";
+      if (entry.key === "age") state.filter.status = "all";
+      refresh({drill: false});
+    });
+    chip.append(close);
+    chips.append(chip);
+  }
+}
+
+/* ---------- filter actions ---------- */
+
+function pickBorough(name) {
+  state.filter.borough = state.filter.borough === name ? "" : name;
+  state.filter.age = "";
+  state.filter.owner = "";
+  state.filter.due = "";
+  state.filter.closedDay = "";
+  refresh({drill: true});
+}
+
+function pickProblem(name) {
+  state.filter.problem = state.filter.problem === name ? "" : name;
+  state.filter.age = "";
+  state.filter.owner = "";
+  state.filter.due = "";
+  state.filter.closedDay = "";
+  refresh({drill: true});
+}
+
+function pickAge(band) {
+  state.filter.status = "open";
+  state.filter.age = state.filter.age === band ? "" : band;
+  refresh({drill: true});
+}
+
+function setScopeFilter(changes) {
+  Object.assign(state.filter, changes);
+  refresh({drill: true});
+}
+
+/* ---------- drill ---------- */
+
+function drillLabel() {
+  const parts = [];
+  if (state.filter.borough) parts.push(state.filter.borough);
+  if (state.filter.problem) parts.push(prettyName(state.filter.problem));
+  if (state.filter.q) parts.push("“" + state.filter.q + "”");
+  if (state.filter.age) parts.push(state.filter.age + " days");
+  if (state.filter.owner === "none") parts.push("no owner");
+  if (state.filter.due === "past") parts.push("past due");
+  if (state.filter.closedDay) parts.push("closed " + state.filter.closedDay);
+  if (state.filter.status !== "all") parts.push(state.filter.status + " only");
+  return parts.length ? parts.join(" · ") : "All rows";
+}
+
+function hideDrill() {
+  state.drill = null;
+  $("drill").hidden = true;
+  $("drill-body").replaceChildren();
+}
+
+function caseRow(item, {fromServer}) {
+  const row = document.createElement("tr");
+  const keyCell = document.createElement("td");
+  const keyButton = document.createElement("button");
+  keyButton.type = "button";
+  keyButton.className = "case-key";
+  keyButton.textContent = item.key;
+  keyButton.title = "Open " + item.key + " at the desk";
+  keyButton.addEventListener("click", () => openCase(item.key));
+  keyCell.append(keyButton);
+
+  const problem = document.createElement("td");
+  problem.textContent = prettyName(item.problem) || "Not stated";
+  const agency = document.createElement("td");
+  agency.textContent = item.agency || "—";
+  const borough = document.createElement("td");
+  borough.textContent = item.borough || "Unknown";
+  const opened = document.createElement("td");
+  opened.textContent = formatDay(fromServer ? Date.parse(item.opened) : item.opened);
+  const status = document.createElement("td");
+  const tag = document.createElement("span");
+  const openNow = fromServer ? item.closed === null : isOpen(item);
+  tag.className = "status-tag " + (openNow ? "is-open" : "is-closed");
+  tag.textContent = item.status || (openNow ? "Open" : "Closed");
+  status.append(tag);
+
+  row.append(keyCell, problem, agency, borough, opened, status);
+  return row;
+}
+
+async function fetchDrillRows(offset) {
+  if (state.server) {
+    const params = filterParams({limit: PAGE, offset, sort: state.drillSort});
+    return fetchJson("/api/cases?" + params);
+  }
+  let rows = filterCases(state.cases, state.filter);
+  rows = rows.sort((left, right) => state.drillSort === "opened_asc"
+    ? (left.opened || 0) - (right.opened || 0)
+    : (right.opened || 0) - (left.opened || 0));
+  return {total: rows.length, rows: rows.slice(offset, offset + PAGE)};
+}
+
+async function openDrill(scroll = true) {
+  const offset = state.drill ? state.drill.rows.length : 0;
+  try {
+    const payload = await fetchDrillRows(offset);
+    const rows = state.drill ? state.drill.rows.concat(payload.rows) : payload.rows;
+    state.drill = {total: payload.total, rows};
+    paintDrill();
+    if (scroll) {
+      $("drill").hidden = false;
+      $("drill").scrollIntoView({behavior: "smooth", block: "start"});
+    }
+  } catch (error) {
+    setNotice(error.message + " Still showing the sample file.", true);
+  }
+}
+
+function paintDrill() {
+  if (!state.drill) return;
+  const {total, rows} = state.drill;
+  $("drill").hidden = false;
+  $("drill-meta").textContent = number(total) + " cases · showing " + number(rows.length);
+  const body = $("drill-body");
+  body.replaceChildren();
+  if (!rows.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 6;
+    cell.className = "no-data";
+    cell.textContent = "No rows match this view.";
     row.append(cell);
-    rows.push(row);
+    body.append(row);
+  } else {
+    for (const item of rows) body.append(caseRow(item, {fromServer: state.server}));
   }
-  byId("requests").replaceChildren(...rows);
-  byId("page-label").textContent = visible.length
-    ? (first + 1) + "–" + Math.min(visible.length, first + pageSize) + " of " + numbers.format(visible.length)
-    : "0 requests";
-  byId("prev").disabled = currentPage === 0;
-  byId("next").disabled = currentPage === pages - 1;
+  const more = $("drill-more");
+  more.hidden = rows.length >= total;
+  more.textContent = "Show " + Math.min(PAGE, total - rows.length) + " more of " + number(total);
+  $("drill-sub").textContent = drillLabel() + ". Click a key to open that case at the desk.";
 }
 
-function render() {
-  const visible = requests.filter(row => (!borough.value || row.borough === borough.value) &&
-    (!problem.value || row.problem === problem.value));
-  byId("count").textContent = numbers.format(visible.length);
-  byId("elapsed").textContent = hoursText(meanElapsed(visible));
-  boroughChart(byId("borough-chart"), byBorough(visible));
-  dayChart(byId("day-chart"), daily(visible));
-  showTable(visible);
+/* ---------- desk ---------- */
+
+function deskMessage(text, good = false) {
+  const line = document.createElement("p");
+  line.className = "desk-alert" + (good ? " is-good" : "");
+  line.setAttribute("role", good ? "status" : "alert");
+  line.textContent = text;
+  return line;
 }
 
-function showFile(text, title) {
-  requests = prepare(readRequests(text));
-
-  currentPage = 0;
-  selectOptions(borough, distinct(requests, "borough"), "All boroughs");
-  selectOptions(problem, distinct(requests, "problem"), "All problems");
-  byId("source-name").textContent = title;
-  byId("status").textContent = numbers.format(requests.length) + " requests loaded";
-  render();
+function field(labelText, input) {
+  const wrapper = document.createElement("label");
+  wrapper.className = "field";
+  wrapper.textContent = labelText;
+  wrapper.append(input);
+  return wrapper;
 }
 
-function newView() {
-  currentPage = 0;
-  render();
+function textInput(name, {value = "", type = "text", required = false, placeholder = "", maxLength = 120} = {}) {
+  const input = document.createElement("input");
+  input.name = name;
+  input.type = type;
+  input.value = value;
+  input.required = required;
+  input.placeholder = placeholder;
+  input.maxLength = maxLength;
+  return input;
 }
 
-byId("filters").addEventListener("submit", event => event.preventDefault());
-byId("filters").addEventListener("reset", event => {
-  event.preventDefault();
-  borough.value = "";
-  problem.value = "";
-  newView();
-});
-borough.addEventListener("change", newView);
-problem.addEventListener("change", newView);
-byId("prev").addEventListener("click", () => { currentPage--; render(); });
-byId("next").addEventListener("click", () => { currentPage++; render(); });
+async function api(path, method, body) {
+  const response = await fetch(path, {
+    method,
+    headers: {"Content-Type": "application/json"},
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || "The server could not finish that request.");
+  return payload;
+}
 
-upload.addEventListener("change", async () => {
-  const file = upload.files[0];
-  if (!file) return;
-  const version = ++loadVersion;
-  upload.value = "";
+async function openCase(key) {
+  state.deskKey = key;
+  state.deskNote = null;
+  $("desk").hidden = false;
+  await loadDesk();
+  $("desk").scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+function deskBody() {
+  return $("desk-body").replaceChildren();
+}
+
+function showDeskEmpty(message) {
+  const line = document.createElement("p");
+  line.className = "desk-empty";
+  line.textContent = message;
+  deskBody().append(line);
+}
+
+async function loadDesk() {
+  const key = state.deskKey;
+  $("desk-meta").textContent = key ? "Case " + key : "";
+  if (!key) {
+    $("desk").hidden = true;
+    return;
+  }
+  if (!state.server) {
+    showDeskEmpty("The desk needs the server and the database. " +
+      "Set DATABASE_URL, run npm run seed, then reload. The lists above still work from the file.");
+    return;
+  }
   try {
-    const text = await file.text();
-    if (version === loadVersion) showFile(text, file.name);
+    const payload = await fetchJson("/api/cases/" + encodeURIComponent(key));
+    paintDesk(payload);
   } catch (error) {
-    if (version === loadVersion) byId("status").textContent = error.message;
-  }
-});
-
-async function openSample() {
-  try {
-    const response = await fetch("data/requests.csv");
-    if (!response.ok) throw new Error("Could not open the sample CSV.");
-    const text = await response.text();
-    if (!loadVersion) showFile(text, "NYC Open Data · August request sample");
-  } catch (error) {
-    if (!loadVersion) byId("status").textContent = error.message + " Use Open CSV to choose a file.";
+    showDeskEmpty(error.message);
   }
 }
 
-render();
-openSample();
+function paintDesk(payload) {
+  const item = payload.case;
+  const workItems = payload.workItems || [];
+  const history = payload.history || [];
+  const body = $("desk-body");
+  body.replaceChildren();
+
+  const grid = document.createElement("div");
+  grid.className = "desk-grid";
+
+  const summary = document.createElement("div");
+  summary.className = "case-summary";
+  const id = document.createElement("p");
+  id.className = "case-id";
+  id.textContent = item.key;
+  const dl = document.createElement("dl");
+  const details = [
+    ["Problem", prettyName(item.problem)],
+    ["Borough", item.borough],
+    ["Agency", item.agency],
+    ["Opened", formatDateTime(item.opened ? Date.parse(item.opened) : null)],
+    ["Closed", item.closed ? formatDateTime(Date.parse(item.closed)) : "Still open"],
+    ["Status", item.status],
+  ];
+  for (const [label, value] of details) {
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+    const dd = document.createElement("dd");
+    dd.textContent = value || "—";
+    dl.append(dt, dd);
+  }
+  summary.append(id, dl);
+
+  const main = document.createElement("div");
+  main.className = "desk-main";
+
+  if (state.deskNote) main.append(deskMessage(state.deskNote.text, state.deskNote.good));
+
+  const workSection = document.createElement("section");
+  workSection.className = "desk-section";
+  const workTitle = document.createElement("h3");
+  workTitle.textContent = "Work items on this case";
+  workSection.append(workTitle);
+
+  if (!workItems.length) {
+    const line = document.createElement("p");
+    line.className = "desk-empty";
+    line.textContent = "No work item yet. Take the case below to set an owner and a due date.";
+    workSection.append(line);
+  } else {
+    const list = document.createElement("div");
+    list.className = "work-list";
+    for (const work of workItems) list.append(workCard(work));
+    workSection.append(list);
+  }
+  main.append(workSection);
+
+  const takeSection = document.createElement("section");
+  takeSection.className = "desk-section";
+  const takeTitle = document.createElement("h3");
+  takeTitle.textContent = "Take the case";
+  const form = document.createElement("form");
+  form.className = "desk-form";
+  const owner = textInput("owner", {required: true, placeholder: "Desk officer name"});
+  const due = textInput("due", {type: "date"});
+  const openedBy = textInput("opened_by", {value: "Desk officer"});
+  const submit = document.createElement("button");
+  submit.type = "submit";
+  submit.className = "button button-solid";
+  submit.textContent = "Open work item";
+  form.append(field("Owner", owner), field("Due date", due), field("Opened by", openedBy), submit);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    submit.disabled = true;
+    try {
+      await api("/api/work-items", "POST", {
+        case_key: item.key,
+        owner: owner.value.trim(),
+        due: due.value || null,
+        opened_by: openedBy.value.trim() || "Desk officer",
+      });
+      state.deskNote = {text: "Work item opened. Add a proof note when the work is done.", good: true};
+      await loadDesk();
+      await refresh({drill: false, reset: false});
+    } catch (error) {
+      state.deskNote = {text: error.message, good: false};
+      await loadDesk();
+    }
+  });
+  takeSection.append(takeTitle, form);
+  main.append(takeSection);
+
+  const historySection = document.createElement("section");
+  historySection.className = "desk-section";
+  const historyTitle = document.createElement("h3");
+  historyTitle.textContent = "History · newest first";
+  historySection.append(historyTitle);
+  if (!history.length) {
+    const line = document.createElement("p");
+    line.className = "desk-empty";
+    line.textContent = "No history yet.";
+    historySection.append(line);
+  } else {
+    const list = document.createElement("div");
+    list.className = "history-list";
+    for (const entry of history) {
+      const row = document.createElement("div");
+      row.className = "history-row";
+      const time = document.createElement("time");
+      time.textContent = entry.at ? formatDateTime(Date.parse(entry.at)) : "";
+      const text = document.createElement("div");
+      const action = document.createElement("span");
+      action.className = "history-action";
+      action.textContent = entry.action.replaceAll("_", " ");
+      text.append(action);
+      if (entry.old_state || entry.new_state) {
+        text.append(" · " + (entry.old_state || "none") + " to " + (entry.new_state || "none"));
+      }
+      if (entry.note) text.append(" · " + entry.note);
+      if (entry.by) text.append(" · " + entry.by);
+      row.append(time, text);
+      list.append(row);
+    }
+    historySection.append(list);
+  }
+  main.append(historySection);
+
+  grid.append(summary, main);
+  body.append(grid);
+}
+
+function workCard(work) {
+  const card = document.createElement("article");
+  card.className = "work-item";
+
+  const head = document.createElement("div");
+  head.className = "work-head";
+  const owner = document.createElement("span");
+  owner.className = "work-owner";
+  owner.textContent = work.owner || "No owner";
+  const meta = document.createElement("span");
+  meta.className = "work-meta";
+  meta.textContent = [
+    work.state.replaceAll("_", " "),
+    work.due ? "due " + work.due.slice(0, 10) : "no due date",
+    "opened by " + (work.opened_by || "—"),
+  ].join(" · ");
+  head.append(owner, meta);
+  card.append(head);
+
+  if (work.proofs && work.proofs.length) {
+    const proofs = document.createElement("div");
+    proofs.className = "proofs";
+    for (const proof of work.proofs) {
+      const note = document.createElement("p");
+      note.className = "proof";
+      note.textContent = proof.note;
+      const by = document.createElement("small");
+      by.textContent = (proof.by || "—") + " · " +
+        (proof.at ? formatDateTime(Date.parse(proof.at)) : "");
+      note.append(by);
+      proofs.append(note);
+    }
+    card.append(proofs);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "work-actions";
+
+  const proofForm = document.createElement("form");
+  proofForm.className = "desk-form wide";
+  const note = textInput("note", {required: true, maxLength: 2000, placeholder: "What did you do? What did you find?"});
+  const by = textInput("by", {value: "Desk officer"});
+  const add = document.createElement("button");
+  add.type = "submit";
+  add.className = "button button-ghost";
+  add.textContent = "Add proof note";
+  proofForm.append(field("Proof note", note), field("By", by), add);
+  proofForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    add.disabled = true;
+    try {
+      await api("/api/work-items/" + work.id + "/proof", "POST", {
+        note: note.value.trim(),
+        by: by.value.trim() || "Desk officer",
+      });
+      state.deskNote = {text: "Proof note saved on work item " + work.id + ".", good: true};
+      await loadDesk();
+    } catch (error) {
+      state.deskNote = {text: error.message, good: false};
+      await loadDesk();
+    }
+  });
+  actions.append(proofForm);
+
+  if (work.state !== "closed") {
+    const close = document.createElement("button");
+    close.type = "button";
+    close.className = "button button-solid";
+    close.textContent = "Close this case";
+    close.addEventListener("click", async () => {
+      close.disabled = true;
+      try {
+        await api("/api/work-items/" + work.id + "/close", "POST", {
+          by: by.value.trim() || "Desk officer",
+        });
+        state.deskNote = {text: "Case closed. A history row was written.", good: true};
+        await loadDesk();
+        await refresh({drill: false, reset: false});
+      } catch (error) {
+        state.deskNote = {text: error.message, good: false};
+        await loadDesk();
+      }
+    });
+    actions.append(close);
+  } else {
+    const closed = document.createElement("span");
+    closed.className = "form-note";
+    closed.textContent = "Closed" + (work.closed_at ? " on " + formatDateTime(Date.parse(work.closed_at)) : "");
+    actions.append(closed);
+  }
+
+  card.append(actions);
+  return card;
+}
+
+/* ---------- live feed ---------- */
+
+async function loadLive() {
+  const button = $("live-button");
+  if (state.source === "live") {
+    if (state.sampleCases) {
+      setCases(state.sampleCases, "sample", "Sample file");
+      setNotice("Back on the sample file.");
+      await checkServer();
+    }
+    return;
+  }
+  const label = button.textContent;
+  button.disabled = true;
+  button.textContent = "Loading live feed…";
+  setNotice("Asking the live city feed for the newest requests. The sample stays on screen.");
+  try {
+    const rows = await fetchLive(fetch, LIVE_TIMEOUT_MS, 5000);
+    state.server = false;
+    state.deskKey = null;
+    setCases(rows, "live", "Live feed");
+    setNotice("Live feed loaded at " + new Date().toLocaleTimeString("en-US") +
+      ". The desk stays on the sample database.");
+    button.textContent = "Back to sample";
+  } catch (error) {
+    setNotice(error.message + " The sample file stays on screen.", true);
+    button.textContent = label;
+  } finally {
+    button.disabled = false;
+  }
+}
+
+/* ---------- wiring ---------- */
+
+function clearAdvanced() {
+  state.filter.age = "";
+  state.filter.owner = "";
+  state.filter.due = "";
+  state.filter.closedDay = "";
+}
+
+function wire() {
+  $("filter-borough").addEventListener("change", event => {
+    state.filter.borough = event.target.value;
+    clearAdvanced();
+    state.drillSort = "opened_desc";
+    refresh();
+  });
+  $("filter-problem").addEventListener("change", event => {
+    state.filter.problem = event.target.value;
+    clearAdvanced();
+    state.drillSort = "opened_desc";
+    refresh();
+  });
+  $("filter-status").addEventListener("change", event => {
+    state.filter.status = event.target.value;
+    refresh();
+  });
+  $("clear-filters").addEventListener("click", () => {
+    state.filter = cleanFilter({status: "all"});
+    state.drillSort = "opened_desc";
+    hideDrill();
+    $("desk").hidden = true;
+    refresh({drill: false});
+  });
+  $("search-form").addEventListener("submit", event => {
+    event.preventDefault();
+    state.filter.q = $("search").value.trim();
+    refresh({drill: true});
+  });
+  $("search").addEventListener("input", event => {
+    if (!event.target.value && state.filter.q) {
+      state.filter.q = "";
+      refresh({drill: Boolean(state.drill) && !$("drill").hidden});
+    }
+  });
+  $("live-button").addEventListener("click", loadLive);
+  $("india-button").addEventListener("click", loadIndia);
+  $("show-all-problems").addEventListener("click", () => {
+    state.showAllProblems = !state.showAllProblems;
+    if (state.summary) paintProblems(state.summary);
+  });
+  $("drill-close").addEventListener("click", () => {
+    hideDrill();
+    $("desk").hidden = true;
+    state.deskKey = null;
+  });
+  $("drill-more").addEventListener("click", () => openDrill(false));
+
+  const kpiActions = {
+    open: () => { state.drillSort = "opened_desc"; setScopeFilter({status: "open", age: "", owner: "", due: "", closedDay: ""}); },
+    past: () => { if (state.summary.insights.pastDue !== null) setScopeFilter({status: "open", due: "past", age: "", owner: "", closedDay: ""}); },
+    owner: () => { if (state.summary.insights.noOwner !== null) setScopeFilter({status: "open", owner: "none", age: "", due: "", closedDay: ""}); },
+    closed: () => { state.drillSort = "opened_desc"; setScopeFilter({status: "closed", closedDay: state.summary.referenceDay, age: "", owner: "", due: ""}); },
+    age: () => { state.drillSort = "opened_asc"; setScopeFilter({status: "open", age: "", owner: "", due: "", closedDay: ""}); },
+  };
+  for (const button of document.querySelectorAll("[data-kpi]")) {
+    button.addEventListener("click", () => {
+      const action = kpiActions[button.dataset.kpi];
+      if (action) action();
+    });
+  }
+
+  $("upload").addEventListener("change", async () => {
+    const file = $("upload").files[0];
+    if (!file) return;
+    try {
+      const text = await file.text();
+      const cases = readRequests(text)
+        .map(row => normalizeCase(row, "upload"))
+        .filter(item => item.key && item.opened !== null);
+      if (!cases.length) throw new Error("No readable rows in this file.");
+      state.server = false;
+      setCases(cases, "upload", file.name);
+      setNotice("Reading your file. Borough and problem options now come from it.");
+    } catch (error) {
+      setNotice(error.message + " The current view stays on screen.", true);
+    } finally {
+      $("upload").value = "";
+    }
+  });
+}
+
+async function boot() {
+  wire();
+  try {
+    await loadSample();
+    await checkServer();
+  } catch (error) {
+    $("answer").textContent = "The sample file could not be opened.";
+    $("answer-detail").textContent = "Open a CSV with the same columns to continue.";
+    setNotice(error.message, true);
+  }
+}
+
+boot();

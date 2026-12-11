@@ -3,66 +3,216 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>City 311 Dashboard</title>
+  <title>Hotspot 311 — City Overview</title>
+  <meta name="description" content="Where 311 service requests are piling up, by borough, problem type and age.">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="board.js"></script>
 </head>
 <body>
-  <header class="masthead">
-    <div class="wrap header-row">
-      <div>
-        <h1>City 311 Dashboard</h1>
-        <p id="source-name">NYC service requests</p>
+  <a class="skip-link" href="#overview">Skip to the dashboard</a>
+
+  <nav class="rail" aria-label="Sections">
+    <span class="rail-brand" aria-hidden="true"></span>
+    <a class="rail-item" href="#overview" aria-label="Overview" title="Overview">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    </a>
+    <a class="rail-item" href="#map-panel" aria-label="Map" title="Map">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s6.5-5.7 6.5-11A6.5 6.5 0 0 0 5.5 10c0 5.3 6.5 11 6.5 11Z"/><circle cx="12" cy="10" r="2.3"/></svg>
+    </a>
+    <a class="rail-item" href="#queue-panel" aria-label="Work queue" title="Work queue">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
+    </a>
+    <a class="rail-item" href="#charts" aria-label="Charts" title="Charts">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>
+    </a>
+    <a class="rail-item rail-desk" href="#desk" aria-label="Desk" title="Desk">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h16v11H4z"/><path d="M9 8V6h6v2M4 13h16"/></svg>
+    </a>
+  </nav>
+
+  <div class="shell">
+    <header class="topbar">
+      <p class="crumb"><strong>Hotspot 311</strong><span aria-hidden="true">/</span><span id="crumb-view">City Overview</span></p>
+      <form class="search" id="search-form" role="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4 4"/></svg>
+        <input id="search" type="search" placeholder="Search key, problem, agency, borough" aria-label="Search requests">
+      </form>
+      <div class="top-actions">
+        <button id="live-button" class="button button-solid" type="button">Live feed</button>
+        <label for="upload" class="button button-ghost file-button">Open CSV
+          <input id="upload" type="file" accept=".csv,text/csv">
+        </label>
       </div>
-      <label for="upload" class="file-button">
-        Open CSV
-        <input id="upload" type="file" accept=".csv,text/csv">
-      </label>
-    </div>
-  </header>
-  <main class="wrap">
-    <form id="filters" aria-label="Request filters">
-      <label>Borough<select id="borough"></select></label>
-      <label>Problem<select id="problem"></select></label>
-      <button type="reset">Clear filters</button>
-    </form>
-    <p id="status" role="status">Loading the request sample…</p>
-    <section class="totals" aria-label="Request figures">
-      <article><span>Matching requests</span><strong id="count">—</strong></article>
-      <article><span>Average time to close</span><strong id="elapsed">—</strong></article>
-    </section>
-    <div class="charts">
-      <section class="panel">
-        <h2>Requests by borough</h2>
-        <div id="borough-chart"></div>
+    </header>
+
+    <main id="overview">
+      <section class="kpis" aria-label="Key figures">
+        <button class="kpi" type="button" id="kpi-open" data-kpi="open">
+          <span class="kpi-label">Open cases</span>
+          <strong class="kpi-value" id="value-open">—</strong>
+          <span class="kpi-hint" id="hint-open">In this view</span>
+        </button>
+        <button class="kpi" type="button" id="kpi-past-due" data-kpi="past">
+          <span class="kpi-label">Past due</span>
+          <strong class="kpi-value" id="value-past">—</strong>
+          <span class="kpi-hint" id="hint-past">Desk offline</span>
+        </button>
+        <button class="kpi" type="button" id="kpi-no-owner" data-kpi="owner">
+          <span class="kpi-label">No owner</span>
+          <strong class="kpi-value" id="value-owner">—</strong>
+          <span class="kpi-hint" id="hint-owner">Desk offline</span>
+        </button>
+        <button class="kpi" type="button" id="kpi-closed" data-kpi="closed">
+          <span class="kpi-label" id="label-closed">Closed today</span>
+          <strong class="kpi-value" id="value-closed">—</strong>
+          <span class="kpi-hint" id="hint-closed">Latest day in file</span>
+        </button>
+        <button class="kpi" type="button" id="kpi-age" data-kpi="age">
+          <span class="kpi-label">Median age</span>
+          <strong class="kpi-value" id="value-age">—</strong>
+          <span class="kpi-hint" id="hint-age">Open cases</span>
+        </button>
       </section>
-      <section class="panel">
-        <h2>Requests by day</h2>
-        <div id="day-chart"></div>
+
+      <section class="insight" aria-live="polite">
+        <p class="insight-lead" id="answer">Reading the sample file…</p>
+        <p class="insight-detail" id="answer-detail"></p>
       </section>
-    </div>
-    <section class="panel request-panel">
-      <div class="table-heading">
-        <h2>Request log</h2>
-        <span id="page-label"></span>
+
+      <div class="toolbar">
+        <label class="field">Borough
+          <select id="filter-borough"><option value="">All boroughs</option></select>
+        </label>
+        <label class="field">Problem
+          <select id="filter-problem"><option value="">All problems</option></select>
+        </label>
+        <label class="field">Status
+          <select id="filter-status">
+            <option value="all">Open and closed</option>
+            <option value="open">Open only</option>
+            <option value="closed">Closed only</option>
+          </select>
+        </label>
+        <button id="clear-filters" class="button button-ghost" type="button">Clear filters</button>
+        <button id="india-button" class="button button-ghost" type="button">Load Indian sample</button>
+        <button id="brief-button" class="button button-ghost" type="button">Shift brief</button>
+        <span class="dataset-note" id="dataset-note" hidden>Sample data — fictional city</span>
+        <span class="chips" id="chips"></span>
       </div>
-      <div class="table-scroll" tabindex="0" aria-label="Request log table">
-        <table>
-          <thead><tr>
-            <th scope="col">Request</th><th scope="col" aria-sort="descending"><button type="button" data-sort="createdStamp">Created</button></th>
-            <th scope="col">Problem</th><th scope="col">Borough</th>
-            <th scope="col">Agency</th><th scope="col"><button type="button" data-sort="status">Status</button></th>
-            <th scope="col"><button type="button" data-sort="elapsed">Close time</button></th>
-          </tr></thead>
-          <tbody id="requests"></tbody>
-        </table>
+
+      <p class="notice" id="notice" role="status" aria-live="polite"></p>
+
+      <div class="band">
+        <section class="panel panel-map" id="map-panel" aria-labelledby="map-title">
+          <header class="panel-head">
+            <h2 id="map-title">City map</h2>
+            <span class="panel-meta" id="map-meta"></span>
+          </header>
+          <div class="map" id="map" role="group" aria-label="Borough map"></div>
+          <p class="panel-hint">Open cases. Darker is more. Click a borough to filter the screen.</p>
+        </section>
+
+        <section class="panel panel-queue" id="queue-panel" aria-labelledby="queue-title">
+          <header class="panel-head">
+            <h2 id="queue-title">Work queue</h2>
+            <span class="panel-meta" id="queue-meta"></span>
+          </header>
+          <div class="queue-scroll">
+            <table class="queue-table">
+              <thead>
+                <tr>
+                  <th scope="col">Case</th>
+                  <th scope="col">Problem</th>
+                  <th scope="col">Borough</th>
+                  <th scope="col">Owner</th>
+                  <th scope="col">Due</th>
+                  <th scope="col">State</th>
+                  <th scope="col"><span class="visually-hidden">Open</span></th>
+                </tr>
+              </thead>
+              <tbody id="queue-body"></tbody>
+            </table>
+          </div>
+          <p class="panel-hint">Past due first, then no owner, then oldest. Click a row to open it at the desk.</p>
+        </section>
       </div>
-      <nav class="pager" aria-label="Request pages">
-        <button id="prev" type="button">Previous</button>
-        <button id="next" type="button">Next</button>
-      </nav>
-    </section>
-    <footer><a href="DATA_SOURCE.md">Data source</a></footer>
-  </main>
+
+      <div class="band band-charts" id="charts">
+        <section class="panel" aria-labelledby="borough-title">
+          <header class="panel-head">
+            <h2 id="borough-title">Open by borough</h2>
+            <span class="panel-meta" id="borough-meta"></span>
+          </header>
+          <ol class="rank-list" id="borough-list"></ol>
+          <p class="panel-hint" id="borough-hint"></p>
+        </section>
+
+        <section class="panel" aria-labelledby="problem-title">
+          <header class="panel-head">
+            <h2 id="problem-title">Open by problem</h2>
+            <span class="panel-meta" id="problem-meta"></span>
+          </header>
+          <ol class="rank-list" id="problem-list"></ol>
+          <button id="show-all-problems" class="link-button" type="button">Show all problem types</button>
+        </section>
+
+        <section class="panel" aria-labelledby="age-title">
+          <header class="panel-head">
+            <h2 id="age-title">Open by age</h2>
+            <span class="panel-meta" id="age-meta"></span>
+          </header>
+          <div class="age-chart" id="age-chart"></div>
+          <p class="panel-hint" id="age-hint">Age runs to the newest row in the file.</p>
+        </section>
+      </div>
+
+      <section class="panel drill" id="drill" hidden aria-labelledby="drill-title">
+        <header class="panel-head">
+          <div>
+            <h2 id="drill-title">The rows behind this number</h2>
+            <p class="panel-hint" id="drill-sub">Click a key to open that case at the desk.</p>
+          </div>
+          <div class="drill-actions">
+            <span class="panel-meta" id="drill-meta"></span>
+            <button id="drill-close" class="button button-ghost" type="button">Close list</button>
+          </div>
+        </header>
+        <div class="table-scroll">
+          <table class="case-table">
+            <thead>
+              <tr>
+                <th scope="col">Key</th>
+                <th scope="col">Problem</th>
+                <th scope="col">Agency</th>
+                <th scope="col">Borough</th>
+                <th scope="col">Opened</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody id="drill-body"></tbody>
+          </table>
+        </div>
+        <div class="drill-foot">
+          <button id="drill-more" class="button button-ghost" type="button" hidden>Show more rows</button>
+        </div>
+      </section>
+
+      <section class="panel desk" id="desk" hidden aria-labelledby="desk-title">
+        <header class="panel-head">
+          <div>
+            <h2 id="desk-title">The desk</h2>
+            <p class="panel-hint">Take the case, write what you did, then close it.</p>
+          </div>
+          <span class="panel-meta" id="desk-meta"></span>
+        </header>
+        <div class="desk-body" id="desk-body"></div>
+      </section>
+    </main>
+  </div>
+
+  <footer class="shell page-foot">
+    <p>Sample: 8,000 requests from NYC Open Data, 4 to 30 August 2026. <a href="DATA_SOURCE.md">Data source and limits</a>.</p>
+    <p>Every number opens its rows. A case needs an owner, a due date and a proof note before it can close.</p>
+  </footer>
 </body>
 </html>

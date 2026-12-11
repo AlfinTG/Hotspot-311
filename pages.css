@@ -1,6 +1,9 @@
 /* Pages behind the rail. The map drawing is not styled here. */
 
 .view[hidden] { display: none; }
+.view-reports .band-charts { grid-template-columns: 1fr; }
+.view-reports .band-charts .panel { grid-column: auto; min-height: 0; }
+.view-reports .panel + .panel { margin-top: 10px; }
 .view-head {
   display: flex;
   flex-wrap: wrap;

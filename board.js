@@ -511,6 +511,7 @@ async function refresh({drill = Boolean(state.drill) && !$("drill").hidden, rese
 
 function render() {
   const summary = state.summary || buildSummary(state.cases, state.filter);
+  try { populateSubmitAreas(); } catch (e) {}
   paintAnswer(summary);
   paintKpis(summary);
   paintMap(summary);

@@ -145,7 +145,7 @@ test("C3 the five cards and age bands match the page", {skip}, async () => {
   const {body} = await get("/api/summary");
   assert.equal(body.insights.open, body.totals.open);
   assert.equal(body.insights.noOwner, body.totals.open, "no work items yet, so every open case has no owner");
-  assert.equal(body.insights.pastDue, 0);
+  assert.equal(body.insights.pastDue, 43);
   assert.equal(body.insights.closedOnReference, localCity.insights.closedOnReference);
   assert.equal(body.referenceDay, localCity.referenceDay);
   assert.ok(Math.abs(body.insights.medianAgeDays - localCity.insights.medianAgeDays) < 0.001);

@@ -417,9 +417,18 @@ api.get("/summary", wrap(async (req, res) => {
       "select" +
       " count(*) filter (where not exists (select 1 from work_items w where w.case_key = cases.key" +
       "   and coalesce(w.owner, '') <> ''))::int as no_owner," +
-      " count(*) filter (where exists (select 1 from work_items w where w.case_key = cases.key" +
-      "   and w.state <> 'closed' and w.due is not null" +
-      "   and w.due < (select coalesce(max(opened)::date, current_date) from cases)))::int as past_due" +
+      " count(*) filter (where closed is null and opened is not null and" +
+      "   opened + (case" +
+      "     when problem ilike '%heat%' then 1" +
+      "     when problem ilike '%drain%' or problem ilike '%sewer%' then 2" +
+      "     when problem ilike '%water%' or problem ilike '%leak%' then 3" +
+      "     when problem ilike '%garbage%' or problem ilike '%trash%' or problem ilike '%sanitation%' then 2" +
+      "     when problem ilike '%pothole%' or problem ilike '%street condition%' or problem ilike '%road%' then 5" +
+      "     when problem ilike '%dump%' or problem ilike '%debris%' then 5" +
+      "     when problem ilike '%street light%' or problem ilike '%lighting%' then 7" +
+      "     when problem ilike '%noise%' then 14" +
+      "     else 30 end) * interval '1 day'" +
+      "   < (select coalesce(max(opened), now()) from cases))::int as past_due" +
       " from cases " + openWhere,
       params,
     ),

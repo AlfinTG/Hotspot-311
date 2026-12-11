@@ -23,19 +23,19 @@ test("ALF-23 question 1: the ward with the most open cases", () => {
   assert.deepEqual(answer.rows, {borough: "Queens", status: "open"});
 });
 
-test("ALF-23 question 2: past due, honest when the desk is offline", () => {
-  const offline = ask("How many cases are past due?");
-  assert.equal(offline.matched, true);
-  assert.match(offline.lead, /desk is offline/);
-  assert.equal(offline.rows, null);
+test("ALF-23 question 2: past due uses the computed due dates", () => {
+  const due = ask("How many cases are past due?");
+  assert.equal(due.matched, true);
+  assert.match(due.lead, /43 open cases are past due\./);
+  assert.deepEqual(due.rows, {status: "open", due: "past"});
 
-  const online = answerQuestion({
+  const offline = answerQuestion({
     cases,
-    summary: {...summary, insights: {...summary.insights, pastDue: 12}},
+    summary: {...summary, insights: {...summary.insights, pastDue: null}},
     question: "How many cases are past due?",
   });
-  assert.equal(online.lead, "12 open cases are past due.");
-  assert.deepEqual(online.rows, {status: "open", due: "past"});
+  assert.match(offline.lead, /desk is offline/);
+  assert.equal(offline.rows, null);
 });
 
 test("ALF-23 question 3: the median age of open cases", () => {

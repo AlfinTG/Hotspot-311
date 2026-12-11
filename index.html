@@ -7,17 +7,9 @@
   <meta name="description" content="Hotspot 311 is a city 311 operations screen: open cases, past due work, repeat complaints and a shift brief, with a small records desk.">
   <meta name="theme-color" content="#0e1116">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <script>
-    // Read the saved theme before the first paint. No flash of the wrong theme.
-    try {
-      document.documentElement.dataset.theme =
-        localStorage.getItem("hotspot-theme") === "light" ? "light" : "dark";
-    } catch (error) {
-      document.documentElement.dataset.theme = "dark";
-    }
-  </script>
+  <script src="theme-init.js"></script>
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-  <link rel="stylesheet" href="style.css?v=9">
+  <link rel="stylesheet" href="style.css?v=10">
   <link rel="stylesheet" href="panel.css?v=9">
   <link rel="stylesheet" href="pages.css?v=9">
   <script defer src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -244,16 +236,12 @@
             <span class="panel-meta" id="queue-meta"></span>
           </header>
           <div class="queue-scroll">
-            <table class="queue-table">
+            <table class="queue-table queue-table-compact">
               <thead>
                 <tr>
                   <th scope="col">Case</th>
                   <th scope="col">Problem</th>
-                  <th scope="col">Borough</th>
-                  <th scope="col">Owner</th>
-                  <th scope="col">Due</th>
                   <th scope="col">Priority</th>
-                  <th scope="col"><span class="visually-hidden">Open</span></th>
                 </tr>
               </thead>
               <tbody id="queue-body"></tbody>
@@ -262,6 +250,8 @@
           <p class="panel-hint">Past due first, then needs an owner, then waiting since the oldest. Click a row to open it at the desk.</p>
         </section>
       </div>
+
+      <div data-slot="repeat"></div>
 
       </section>
 
@@ -416,6 +406,10 @@
                 <span id="submit-place-text" class="submit-place-text">Add the place so the crew can find it.</span>
               </div>
               <div id="submit-map" class="submit-map" aria-label="Tap to drop a pin"></div>
+              <div id="submit-area-list">
+                <p class="panel-hint submit-area-hint">Or pick an area if the map does not load.</p>
+                <ul id="submit-areas" class="submit-areas" aria-label="Areas"></ul>
+              </div>
               <p id="submit-place-error" class="submit-feedback is-error" hidden></p>
             </div>
             <label class="field">Anything to add? (optional)

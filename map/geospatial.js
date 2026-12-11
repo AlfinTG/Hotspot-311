@@ -10,46 +10,41 @@ const BASEMAP_STYLES = {
   dark: {
     version: 8,
     sources: {
-      osm: {
+      basemap: {
         type: "raster",
-        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+        tiles: ["https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"],
         tileSize: 256,
-        attribution: "© OpenStreetMap contributors",
+        attribution: "© CARTO, © OpenStreetMap contributors",
       },
     },
     layers: [{
-      id: "osm-basemap",
+      id: "basemap",
       type: "raster",
-      source: "osm",
+      source: "basemap",
       paint: {
-        "raster-hue-rotate": 205,
-        "raster-brightness-max": 0.30,
-        "raster-brightness-min": 0.02,
-        "raster-saturation": -0.68,
-        "raster-contrast": 0.32,
+        "raster-brightness-max": 0.95,
       },
     }],
   },
   light: {
     version: 8,
     sources: {
-      osm: {
+      basemap: {
         type: "raster",
-        tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+        tiles: ["https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png"],
         tileSize: 256,
-        attribution: "© OpenStreetMap contributors",
+        attribution: "© CARTO, © OpenStreetMap contributors",
       },
     },
     layers: [{
-      id: "osm-basemap",
+      id: "basemap",
       type: "raster",
-      source: "osm",
-      paint: {
-        "raster-saturation": -0.25,
-      },
+      source: "basemap",
     }],
   },
 };
+
+const BASEMAP_UNAVAILABLE_MESSAGE = "Basemap unavailable. The areas below are drawn from the case data.";
 
 function prefersReducedMotion() {
   return typeof window !== "undefined" &&
@@ -519,11 +514,23 @@ export function createGeoMap(container, callbacks = {}) {
         attributionControl: true,
       });
 
+      let basemapReady = false;
+      const basemapTimer = setTimeout(() => {
+        if (basemapReady) return;
+        try { map.setStyle({version: 8, sources: {}, layers: []}); } catch (error) {}
+        const note = document.createElement("p");
+        note.className = "basemap-unavailable";
+        note.textContent = BASEMAP_UNAVAILABLE_MESSAGE;
+        if (container && !container.querySelector(".basemap-unavailable")) container.append(note);
+      }, 3000);
+
       map.addControl(new globalThis.maplibregl.FullscreenControl(), "top-right");
       map.addControl(new globalThis.maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
       map.addControl(new globalThis.maplibregl.ScaleControl({ maxWidth: 90, unit: "metric" }), "bottom-left");
 
       map.on("load", () => {
+        basemapReady = true;
+        clearTimeout(basemapTimer);
         loaded = true;
         attachLayers();
         fitCity(cityProfile, true);

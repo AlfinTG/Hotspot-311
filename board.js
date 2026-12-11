@@ -8,6 +8,8 @@ import {
 import {fetchLive, LIVE_TIMEOUT_MS} from "./live.js";
 import {readIndia} from "./india.js";
 import {repeatGroups, triageCases} from "./triage.js";
+import {buildBrief} from "./brief.js";
+import {englishFor} from "./i18n.js";
 
 const $ = id => document.getElementById(id);
 const PAGE = 200;
@@ -535,6 +537,15 @@ function caseRow(item, {fromServer}) {
 
   const problem = document.createElement("td");
   problem.textContent = prettyName(item.problem) || "Not stated";
+  if (item.title) {
+    const original = document.createElement("span");
+    original.className = "case-title";
+    original.textContent = item.title;
+    const english = document.createElement("span");
+    english.className = "case-title-en";
+    english.textContent = englishFor(item.title);
+    problem.append(original, english);
+  }
   const agency = document.createElement("td");
   agency.textContent = item.agency || "—";
   const borough = document.createElement("td");
@@ -712,6 +723,17 @@ function paintDesk(payload) {
     dt.textContent = label;
     const dd = document.createElement("dd");
     dd.textContent = value || "—";
+    dl.append(dt, dd);
+  }
+  if (item.title) {
+    const dt = document.createElement("dt");
+    dt.textContent = "Case text";
+    const dd = document.createElement("dd");
+    dd.textContent = item.title;
+    const english = document.createElement("span");
+    english.className = "case-title-en";
+    english.textContent = englishFor(item.title);
+    dd.append(english);
     dl.append(dt, dd);
   }
   summary.append(id, dl);
@@ -987,6 +1009,31 @@ function wire() {
   });
   $("live-button").addEventListener("click", loadLive);
   $("india-button").addEventListener("click", loadIndia);
+  $("brief-button").addEventListener("click", () => {
+    $("brief-text").textContent = buildBrief({
+      summary: state.summary,
+      cases: state.cases,
+      filter: state.filter,
+    });
+    $("brief").hidden = false;
+    $("brief").scrollIntoView({behavior: "smooth", block: "start"});
+  });
+  $("brief-close").addEventListener("click", () => { $("brief").hidden = true; });
+  $("brief-copy").addEventListener("click", async () => {
+    const button = $("brief-copy");
+    try {
+      await navigator.clipboard.writeText($("brief-text").textContent);
+      button.textContent = "Copied";
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents($("brief-text"));
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.textContent = "Press Ctrl+C";
+    }
+    setTimeout(() => { button.textContent = "Copy"; }, 1800);
+  });
   $("show-all-problems").addEventListener("click", () => {
     state.showAllProblems = !state.showAllProblems;
     if (state.summary) paintProblems(state.summary);

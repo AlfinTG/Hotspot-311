@@ -575,7 +575,33 @@ svg { display: block; }
 
 /* ---------- drill ---------- */
 
-.panel-repeat { margin-bottom: 10px; }
+.panel-repeat, .brief { margin-bottom: 10px; }
+.brief[hidden] { display: none; }
+.brief-text {
+  margin: 0;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--text);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+.case-title {
+  display: block;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text);
+}
+.case-title-en {
+  display: block;
+  margin-top: 1px;
+  font-size: 11px;
+  color: var(--faint);
+}
 .repeat-scroll { max-height: 300px; overflow: auto; scrollbar-color: #2c333d transparent; scrollbar-width: thin; }
 .repeat-table { width: 100%; border-collapse: collapse; font-size: 12px; text-align: left; }
 .repeat-table th {

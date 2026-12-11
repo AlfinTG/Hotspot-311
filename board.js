@@ -114,6 +114,9 @@ function applyRoute() {
   repeat.hidden = state.page !== "queue";
   if (state.page === "queue") view.querySelector('[data-slot="repeat"]').append(repeat);
 
+  if (state.page === "submit") {
+    try { if (window.ensureSubmitMap) window.ensureSubmitMap(); } catch (e) {}
+  }
   paintPageBlocks();
 }
 
@@ -1768,40 +1771,246 @@ function wire() {
   if ($("sync-now")) {
     $("sync-now").addEventListener("click", () => runSync(true));
   }
+  // Photo-first submit state
+  let submitPhotoBase64 = null;
+  let submitPhotoMime = null;
+  let submitAnalyzed = null; // {type, severity, sentence}
+  let submitPoint = null; // {lat, lon}
+  let submitBorough = "";
+
+  function boroughFromPoint(lat, lon) {
+    // Rough NYC borough boxes.
+    if (lat >= 40.78 && lat <= 40.92 && lon >= -73.94 && lon <= -73.75) return "Bronx";
+    if (lat >= 40.57 && lat <= 40.74 && lon >= -74.05 && lon <= -73.83) return "Staten Island";
+    if (lat >= 40.57 && lat <= 40.73 && lon >= -74.05 && lon <= -73.70) {
+      if (lon > -73.90) return "Brooklyn";
+    }
+    if (lat >= 40.50 && lat <= 40.80 && lon >= -73.98 && lon <= -73.70) return "Queens";
+    if (lat >= 40.70 && lat <= 40.88 && lon >= -74.02 && lon <= -73.90) return "Manhattan";
+    return "Manhattan";
+  }
+
+  function updatePlaceText() {
+    const el = $("submit-place-text");
+    if (!submitPoint) {
+      el.textContent = "Add the place so the crew can find it.";
+      return;
+    }
+    const ward = submitBorough || "this area";
+    el.textContent = ward + ", near " + submitPoint.lat.toFixed(2) + ", " + submitPoint.lon.toFixed(2);
+  }
+
+  function showTypeFallback(show) {
+    const box = $("submit-type-fallback");
+    if (box) box.hidden = !show;
+  }
+
+  function populateTypeButtons() {
+    const container = $("submit-type-buttons");
+    if (!container || container.children.length) return;
+    // Use a short list of common types.
+    const types = ["WATER LEAK", "Street Condition", "Noise", "Graffiti", "Illegal Dumping", "Rodent", "HEAT/HOT WATER", "PLUMBING", "Street Light Condition", "Dirty Condition", "other"];
+    for (const t of types) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "button";
+      btn.textContent = t;
+      btn.addEventListener("click", () => {
+        btn.parentElement.querySelectorAll(".button").forEach(b => b.classList.remove("is-selected"));
+        btn.classList.add("is-selected");
+        btn.dataset.chosen = t;
+        container.dataset.chosen = t;
+      });
+      container.append(btn);
+    }
+  }
+
+  if ($("submit-photo")) {
+    $("submit-photo").addEventListener("change", async event => {
+      const file = event.target.files && event.target.files[0];
+      const err = $("submit-photo-error");
+      const preview = $("submit-photo-preview");
+      const remove = $("submit-photo-remove");
+      submitPhotoBase64 = null;
+      submitPhotoMime = null;
+      submitAnalyzed = null;
+      err.hidden = true;
+      if (!file) {
+        preview.hidden = true;
+        remove.hidden = true;
+        return;
+      }
+      if (!file.type.startsWith("image/")) {
+        err.textContent = "That file is not an image.";
+        err.hidden = false;
+        event.target.value = "";
+        return;
+      }
+      if (file.size > 5 * 1024 * 1024) {
+        err.textContent = "The photo is over 5 MB.";
+        err.hidden = false;
+        event.target.value = "";
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = async () => {
+        const dataUrl = String(reader.result);
+        const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
+        submitPhotoMime = match ? match[1] : file.type;
+        submitPhotoBase64 = match ? match[2] : null;
+        preview.src = dataUrl;
+        preview.hidden = false;
+        remove.hidden = false;
+        // try to read photo
+        try {
+          const res = await api("/api/analyze-photo", "POST", {image: dataUrl});
+          if (res.fallback) {
+            showTypeFallback(true);
+            populateTypeButtons();
+          } else {
+            submitAnalyzed = res;
+            showTypeFallback(false);
+          }
+        } catch {
+          showTypeFallback(true);
+          populateTypeButtons();
+        }
+      };
+      reader.readAsDataURL(file);
+    });
+    $("submit-photo-remove").addEventListener("click", () => {
+      $("submit-photo").value = "";
+      $("submit-photo-preview").hidden = true;
+      $("submit-photo-remove").hidden = true;
+      submitPhotoBase64 = null;
+      submitAnalyzed = null;
+      showTypeFallback(false);
+    });
+  }
+
+  if ($("submit-locate")) {
+    $("submit-locate").addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        $("submit-place-error").textContent = "Location is not available in this browser.";
+        $("submit-place-error").hidden = false;
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(pos => {
+        submitPoint = {lat: pos.coords.latitude, lon: pos.coords.longitude};
+        submitBorough = boroughFromPoint(submitPoint.lat, submitPoint.lon);
+        updatePlaceText();
+        if (submitMap) {
+          submitMap.setCenter([submitPoint.lon, submitPoint.lat]);
+          if (submitMarker) submitMarker.setLngLat([submitPoint.lon, submitPoint.lat]);
+          else submitMarker = new maplibregl.Marker().setLngLat([submitPoint.lon, submitPoint.lat]).addTo(submitMap);
+        }
+      }, () => {
+        $("submit-place-error").textContent = "Could not get your place.";
+        $("submit-place-error").hidden = false;
+      });
+    });
+  }
+
+  // small map
+  let submitMap = null;
+  let submitMarker = null;
+  function ensureSubmitMap() {
+    if (submitMap) return;
+    const el = $("submit-map");
+    if (!el || typeof maplibregl === "undefined") return;
+    submitMap = new maplibregl.Map({
+      container: el,
+      style: "https://demotiles.maplibre.org/style.json",
+      center: [-73.99, 40.73],
+      zoom: 11,
+    });
+    submitMap.on("click", e => {
+      submitPoint = {lat: e.lngLat.lat, lon: e.lngLat.lng};
+      submitBorough = boroughFromPoint(submitPoint.lat, submitPoint.lon);
+      updatePlaceText();
+      if (submitMarker) submitMarker.setLngLat([submitPoint.lon, submitPoint.lat]);
+      else submitMarker = new maplibregl.Marker().setLngLat([submitPoint.lon, submitPoint.lat]).addTo(submitMap);
+    });
+    window.ensureSubmitMap = ensureSubmitMap;
+  }
+
   if ($("submit-form")) {
     $("submit-form").addEventListener("submit", async event => {
       event.preventDefault();
       const feedback = $("submit-feedback");
+      const topError = $("submit-top-error");
       const btn = $("submit-btn");
-      const borough = $("submit-borough").value.trim();
-      const problem = $("submit-problem").value.trim();
       const description = $("submit-description").value.trim();
-      const name = $("submit-name").value.trim();
-      const phone = $("submit-phone").value.trim();
+      const name = ""; 
+      const phone = "";
 
       const showFeedback = (msg, isError = false) => {
         feedback.textContent = msg;
         feedback.classList.toggle("is-error", isError);
         feedback.hidden = false;
       };
+      const showError = (msg) => {
+        topError.textContent = msg;
+        topError.hidden = false;
+      };
+      topError.hidden = true;
 
-      if (!borough) return showFeedback("Please select a ward or borough.", true);
-      if (!problem) return showFeedback("Please select a complaint type.", true);
-      if (description.length < 3) return showFeedback("Please write a short description (at least 3 characters).", true);
+      if (!submitPhotoBase64) {
+        showError("Add a photo so the crew can see the problem.");
+        return;
+      }
+      if (!submitPoint) {
+        showError("Add the place so the crew can find it.");
+        return;
+      }
+
+      let problem = submitAnalyzed ? submitAnalyzed.type : null;
+      if (!problem) {
+        const chosen = $("submit-type-buttons")?.dataset?.chosen;
+        if (chosen) problem = chosen;
+      }
+      if (!problem) {
+        showError("Pick the complaint type.");
+        return;
+      }
+      const finalDescription = description || (submitAnalyzed ? submitAnalyzed.sentence : "");
+      if (!finalDescription || finalDescription.length < 3) {
+        showError("Write a few words, or let the photo speak.");
+        return;
+      }
 
       btn.disabled = true;
       try {
-        const result = await api("/api/complaints", "POST", {borough, problem, description, name, phone});
+        const result = await api("/api/complaints", "POST", {
+          borough: submitBorough,
+          problem,
+          description: finalDescription,
+          name,
+          phone,
+          latitude: submitPoint.lat,
+          longitude: submitPoint.lon,
+        });
         if (result.case) {
           state.cases = [result.case, ...state.cases];
           if (state.sampleCases) state.sampleCases = [result.case, ...state.sampleCases];
         }
         $("submit-form").reset();
-        fillSelects();
+        $("submit-photo-preview").hidden = true;
+        $("submit-photo-remove").hidden = true;
+        submitPhotoBase64 = null;
+        submitAnalyzed = null;
+        submitPoint = null;
+        updatePlaceText();
+        showTypeFallback(false);
         await refresh({drill: false});
-        showFeedback(`Thank you — complaint submitted. Case number: ${result.key}`);
+        // Show the new complaint in the queue at once.
+        if (!state.queue.some(row => row.key === result.key)) {
+          state.queue = [{key: result.key, problem: result.case.problem, agency: result.case.agency, borough: result.case.borough, opened: result.case.opened, closed: result.case.closed, status: result.case.status, owner: "", state: "open", due: null, pastDue: false}, ...state.queue];
+        }
+        render();
+        showFeedback(`Thank you — complaint submitted. Case number: ${result.key}. The desk saw: ${submitAnalyzed ? submitAnalyzed.sentence : "your complaint."}`);
       } catch (error) {
-        showFeedback(error.message || "Could not submit complaint.", true);
+        showError(error.message || "Could not submit complaint.");
       } finally {
         btn.disabled = false;
       }

@@ -21,7 +21,7 @@
   <link rel="stylesheet" href="panel.css?v=9">
   <link rel="stylesheet" href="pages.css?v=9">
   <script defer src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
-  <script type="module" src="board.js?v=10"></script>
+  <script type="module" src="board.js?v=11"></script>
 </head>
 <body>
   <a class="skip-link" href="#/overview">Skip to the dashboard</a>
@@ -397,36 +397,36 @@
       <section class="view" id="view-submit" hidden>
         <header class="view-head">
           <h1>Report a city issue</h1>
-          <p class="panel-hint">Submit a service request. Optional contact details are kept private and never added to the public map or CSV.</p>
+          <p class="panel-hint">A photo and a place are needed. Words are optional.</p>
         </header>
         <section class="panel submit-panel">
           <form id="submit-form" class="submit-form" novalidate>
-            <div class="submit-grid">
-              <label class="field">Your name (optional)
-                <input id="submit-name" type="text" placeholder="Citizen name" autocomplete="name">
-              </label>
-              <label class="field">Phone (optional)
-                <input id="submit-phone" type="tel" placeholder="(555) 000-0000" autocomplete="tel">
-              </label>
-              <label class="field">Ward or borough *
-                <select id="submit-borough" required>
-                  <option value="">Select area…</option>
-                </select>
-              </label>
-              <label class="field">Complaint type *
-                <select id="submit-problem" required>
-                  <option value="">Select issue type…</option>
-                </select>
-              </label>
+            <p id="submit-top-error" class="submit-feedback is-error" role="status" aria-live="polite" hidden></p>
+            <div class="field">
+              <span>Photo *</span>
+              <input id="submit-photo" type="file" accept="image/*" capture="environment">
+              <img id="submit-photo-preview" alt="Photo preview" hidden>
+              <button type="button" id="submit-photo-remove" class="button button-ghost" hidden>Remove</button>
+              <p id="submit-photo-error" class="submit-feedback is-error" hidden></p>
             </div>
-            <label class="field">Short description *
-              <textarea id="submit-description" rows="3" required placeholder="Describe what happened and where in the area…"></textarea>
+            <div class="field">
+              <span>Place *</span>
+              <div class="submit-place-row">
+                <button type="button" id="submit-locate" class="button">Use my place</button>
+                <span id="submit-place-text" class="submit-place-text">Add the place so the crew can find it.</span>
+              </div>
+              <div id="submit-map" class="submit-map" aria-label="Tap to drop a pin"></div>
+              <p id="submit-place-error" class="submit-feedback is-error" hidden></p>
+            </div>
+            <label class="field">Anything to add? (optional)
+              <textarea id="submit-description" rows="3" placeholder="Describe what happened and where in the area…"></textarea>
             </label>
-            <label class="field">Photo (optional)
-              <input id="submit-photo" type="file" accept="image/*">
-            </label>
+            <div id="submit-type-fallback" class="submit-type-fallback" hidden>
+              <p class="panel-hint">We could not read the photo, so please pick the type yourself.</p>
+              <div id="submit-type-buttons" class="submit-type-buttons"></div>
+            </div>
             <div class="submit-actions">
-              <button id="submit-btn" class="button button-solid" type="submit">Submit complaint</button>
+              <button id="submit-btn" class="button button-solid" type="submit">Send this complaint</button>
               <p id="submit-feedback" class="submit-feedback" role="status" aria-live="polite" hidden></p>
             </div>
           </form>

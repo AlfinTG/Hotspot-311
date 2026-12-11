@@ -180,6 +180,14 @@ export function buildSummary(cases, filter = {}, options = {}) {
     share: share(entry.total),
   })), "problem");
 
+  const triageEntries = asOf ? triageCases(rows, asOf) : new Map();
+  let pastDueCount = 0;
+  for (const item of rows) {
+    if (!isOpen(item)) continue;
+    const entry = triageEntries.get(item.key);
+    if (entry && entry.due !== null && entry.due < asOf) pastDueCount++;
+  }
+
   const byAge = AGE_BANDS.map(band => ({
     band: band.id,
     label: band.label,
@@ -196,7 +204,7 @@ export function buildSummary(cases, filter = {}, options = {}) {
       open,
       closedOnReference,
       medianAgeDays: median(openAges),
-      pastDue: null,
+      pastDue: asOf ? pastDueCount : null,
       noOwner: null,
     },
     byBorough,

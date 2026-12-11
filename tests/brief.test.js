@@ -26,7 +26,7 @@ const brief = buildBrief({
 test("ALF-21 the brief uses the numbers on the screen", () => {
   assert.match(brief, /^Hotspot 311 — shift brief/);
   assert.match(brief, /Open cases: 257/);
-  assert.match(brief, /Past due: not available \(desk offline\)/);
+  assert.match(brief, /Past due: 43/);
   assert.match(brief, /No owner: not available \(desk offline\)/);
   assert.match(brief, /Top wards: Queens 98, Brooklyn 91/);
   assert.match(brief, /Top types: Overgrown Tree\/Branches 36, For Hire Vehicle Complaint 34/);

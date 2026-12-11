@@ -1,7 +1,7 @@
 // The page controller. Plain browser JavaScript, no build step.
 import {readRequests} from "./csv.js";
 import {normalizeCase, formatDay, formatDateTime, isOpen, median} from "./normalize.js";
-import {answerFor, buildSummary, cleanFilter, filterCases, ownerRows} from "./summary.js";
+import {answerFor, ageReference, buildSummary, cleanFilter, filterCases, ownerRows} from "./summary.js";
 import {
   formatCount, prettyName, renderAgeBands, renderBoroughs, renderMap, renderProblems,
 } from "./visuals.js";
@@ -111,8 +111,10 @@ function applyRoute() {
   if (mapSlot) mapSlot.append($("map-panel"));
 
   const repeat = $("repeat-panel");
-  repeat.hidden = state.page !== "queue";
-  if (state.page === "queue") view.querySelector('[data-slot="repeat"]').append(repeat);
+  const showRepeat = state.page === "overview" || state.page === "queue";
+  repeat.hidden = !showRepeat;
+  const slot = showRepeat ? view.querySelector('[data-slot="repeat"]') : null;
+  if (slot) slot.append(repeat);
 
   if (state.page === "submit") {
     try { if (window.ensureSubmitMap) window.ensureSubmitMap(); } catch (e) {}
@@ -390,13 +392,14 @@ function setCases(cases, source, label) {
   $("crumb-view").textContent = source === "live" ? "Live feed" : "City Overview";
   $("dataset-note").hidden = source !== "india";
   $("india-button").textContent = source === "india" ? "Back to New York" : "Load Indian sample";
+  const count = (state.cases || []).length;
   $("foot-source").textContent = source === "india"
-    ? "Sample: 400 requests for the fictional city of Nagar. Not real city data."
+    ? "Sample: " + count + " requests for the fictional city of Nagar. Not real city data."
     : source === "live"
-      ? "Live: the newest 5,000 requests from NYC Open Data."
+      ? "Live: " + count + " requests from NYC Open Data."
       : source === "upload"
         ? "Your file: " + label + "."
-        : "Sample: 8,000 requests from NYC Open Data, 4 to 30 August 2026.";
+        : "Sample: " + count + " requests from NYC Open Data, 4 to 30 August 2026.";
   if ($("live-button")) $("live-button").textContent = source === "live" ? "Back to sample" : "Live feed";
   hideDrill();
   $("desk").hidden = true;
@@ -564,8 +567,9 @@ function paintKpis(summary) {
   $("hint-owner").textContent = noOwner === null ? "Desk offline" : "of " + number(open) + " open cases";
   $("kpi-no-owner").classList.toggle("is-idle", noOwner === null);
 
+  const dataReference = ageReference(state.cases);
   $("value-closed").textContent = number(closedOnReference);
-  $("label-closed").textContent = summary.asOf && isToday(summary.asOf) ? "Closed today" : "Closed " + reference;
+  $("label-closed").textContent = "Closed " + (dataReference ? dayShort.format(new Date(dataReference)) : reference);
   $("hint-closed").textContent = "latest day in file";
 
   $("value-age").textContent = formatAge(medianAgeDays);
@@ -631,7 +635,7 @@ function paintMap(summary) {
   }
 }
 
-function queueRow(row) {
+function queueRow(row, compact = false) {
   const tr = document.createElement("tr");
   if (row.pastDue) tr.className = "is-past-due";
   tr.title = "Open case " + row.key + " at the desk";
@@ -686,7 +690,11 @@ function queueRow(row) {
   arrow.className = "queue-arrow";
   arrow.textContent = "→";
 
-  tr.append(keyCell, problem, borough, owner, due, priorityCell, arrow);
+  if (compact) {
+    tr.append(keyCell, problem, priorityCell);
+  } else {
+    tr.append(keyCell, problem, borough, owner, due, priorityCell, arrow);
+  }
   return tr;
 }
 
@@ -702,14 +710,14 @@ function paintQueue(summary) {
   if (!state.queue.length) {
     const tr = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 7;
+    cell.colSpan = 3;
     cell.className = "no-data";
     cell.textContent = "No open cases in this view.";
     tr.append(cell);
     body.append(tr);
   } else {
-    for (const row of state.queue) body.append(queueRow(row));
-  }
+      for (const row of state.queue) body.append(queueRow(row, true));
+}
   const past = state.queue.filter(row => row.pastDue).length;
   const high = state.queue.filter(row => row.triage && row.triage.priority === "High").length;
   $("queue-meta").textContent = state.queue.length + " shown · " + number(summary.totals.open) +
@@ -717,7 +725,8 @@ function paintQueue(summary) {
 }
 
 function paintRepeat(summary) {
-  const asOf = summary.asOf ? Date.parse(summary.asOf) : null;
+  const dataAsOf = ageReference(state.cases);
+  const asOf = dataAsOf || (summary.asOf ? Date.parse(summary.asOf) : null);
   const groups = asOf ? repeatGroups(state.cases, asOf) : [];
   const body = $("repeat-body");
   body.replaceChildren();
@@ -755,7 +764,8 @@ function paintRepeat(summary) {
       body.append(row);
     }
   }
-  $("repeat-meta").textContent = groups.length + " groups · 30 days to " + referenceShort(summary);
+  const repeatReference = dataAsOf ? dayShort.format(new Date(dataAsOf)) : referenceShort(summary);
+  $("repeat-meta").textContent = groups.length + " groups · 30 days to " + repeatReference;
 }
 
 function paintBoroughs(summary) {
@@ -1094,7 +1104,7 @@ function paintReadOnly(key) {
     ["Priority", entry ? entry.reason : "—"],
     ["Repeat count", entry ? String(entry.repeat) : "—"],
     ["Owner", "Unassigned"],
-    ["Due", entry ? new Date(entry.due).toISOString().slice(0, 10) : "—"],
+    ["Due (set from the problem type)", entry ? new Date(entry.due).toISOString().slice(0, 10) : "—"],
   ]));
 
   const main = document.createElement("div");
@@ -1226,7 +1236,7 @@ function paintDesk(payload) {
     ["Priority", entry ? entry.reason : "—"],
     ["Repeat count", entry ? String(entry.repeat) : "—"],
     ["Owner", latestWork?.owner || "Unassigned"],
-    ["Due", latestWork?.due ? String(latestWork.due).slice(0, 10) : "—"],
+    ["Due (set from the problem type)", latestWork?.due ? String(latestWork.due).slice(0, 10) : "—"],
   ];
   for (const [label, value] of extraFacts) {
     const dt = document.createElement("dt");

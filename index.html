@@ -236,16 +236,12 @@
             <span class="panel-meta" id="queue-meta"></span>
           </header>
           <div class="queue-scroll">
-            <table class="queue-table">
+            <table class="queue-table queue-table-compact">
               <thead>
                 <tr>
                   <th scope="col">Case</th>
                   <th scope="col">Problem</th>
-                  <th scope="col">Borough</th>
-                  <th scope="col">Owner</th>
-                  <th scope="col">Due</th>
                   <th scope="col">Priority</th>
-                  <th scope="col"><span class="visually-hidden">Open</span></th>
                 </tr>
               </thead>
               <tbody id="queue-body"></tbody>
@@ -254,6 +250,8 @@
           <p class="panel-hint">Past due first, then needs an owner, then waiting since the oldest. Click a row to open it at the desk.</p>
         </section>
       </div>
+
+      <div data-slot="repeat"></div>
 
       </section>
 

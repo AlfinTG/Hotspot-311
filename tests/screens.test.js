@@ -142,7 +142,7 @@ test("five number cards: open, closed on the reference day, median age, desk fig
   assert.ok(insights.closedOnReference < totals.closed);
   assert.ok(insights.medianAgeDays > 0 && insights.medianAgeDays < 30);
   assert.equal(referenceDay, "2026-08-30");
-  assert.equal(insights.pastDue, null, "no work records in the CSV alone");
+  assert.equal(insights.pastDue, 43, "past due computed from the problem type");
   assert.equal(insights.noOwner, null);
   assert.equal(byAge.reduce((sum, band) => sum + band.total, 0), insights.open);
   for (const id of ["kpi-open", "kpi-past-due", "kpi-no-owner", "kpi-closed", "kpi-age"]) {

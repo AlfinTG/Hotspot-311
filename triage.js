@@ -6,17 +6,32 @@ const DAY = 86400000;
 
 const RULES = [
   {test: /drain|sewer|नाला|गटार/i, weight: 5, days: 2, label: "drain overflow"},
+  {test: /heat|heating/i, weight: 5, days: 1, label: "heat"},
   {test: /water|leak|पानी|पाणी/i, weight: 5, days: 3, label: "water leak"},
   {test: /garbage|trash|sanitation|कचरा/i, weight: 3, days: 2, label: "garbage"},
   {test: /pothole|street condition|road|सड़क|रस्त/i, weight: 3, days: 5, label: "pothole"},
   {test: /street light|lighting|स्ट्रीट लाइट/i, weight: 2, days: 7, label: "street light"},
+  {test: /noise/i, weight: 2, days: 14, label: "noise"},
   {test: /dump|debris|कूड़ा/i, weight: 2, days: 5, label: "illegal dumping"},
 ];
 
 export function ruleFor(problem) {
   const text = String(problem || "");
   return RULES.find(rule => rule.test.test(text)) ||
-    {weight: 2, days: 5, label: text.toLowerCase() || "request"};
+    {weight: 2, days: 30, label: text.toLowerCase() || "request"};
+}
+
+export function dueDaysForProblem(problem) {
+  return ruleFor(problem).days;
+}
+export const dueDaysForType = dueDaysForProblem;
+export function dueDays(problem) {
+  return ruleFor(problem).days;
+}
+export function dueDateForType(problem, reported) {
+  const days = dueDaysForProblem(problem);
+  const stamp = typeof reported === "number" ? reported : Date.parse(reported);
+  return Number.isFinite(stamp) ? stamp + days * 86400000 : null;
 }
 
 export function priorityFor(score) {

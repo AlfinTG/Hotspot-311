@@ -4,6 +4,7 @@ import {fileURLToPath} from "node:url";
 import express from "express";
 import {api} from "./api.js";
 import {NoDatabaseError, databaseConfigured} from "./db.js";
+import {startAutoSync} from "./sync.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -56,5 +57,6 @@ if (runDirectly) {
     console.log(databaseConfigured()
       ? "Database: DATABASE_URL is set. Run npm run seed once if the tables are empty."
       : "Database: DATABASE_URL is not set. The page will read data/requests.csv.");
+    startAutoSync(120_000);
   });
 }

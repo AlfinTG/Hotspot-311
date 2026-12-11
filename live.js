@@ -53,3 +53,39 @@ export async function fetchLive(fetchImpl = globalThis.fetch, timeoutMs = LIVE_T
     clearTimeout(timer);
   }
 }
+
+/**
+ * Query the authorized NYC Open Data feed for reports matching the same
+ * complaint type and geographic area, excluding the selected case.
+ */
+export async function fetchRelatedReports(complaintType, borough, excludeKey, fetchImpl = globalThis.fetch) {
+  const cleanType = String(complaintType || "").trim();
+  const cleanBorough = String(borough || "").trim().toUpperCase();
+  if (!cleanType) return [];
+
+  const esc = v => v.replace(/'/g, "''");
+  const clauses = [`complaint_type='${esc(cleanType)}'`];
+  if (cleanBorough && cleanBorough !== "UNKNOWN") {
+    clauses.push(`borough='${esc(cleanBorough)}'`);
+  }
+  const url = `${LIVE_URL}?$where=${encodeURIComponent(clauses.join(" AND "))}&$limit=10&$order=created_date DESC`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), LIVE_TIMEOUT_MS);
+  try {
+    const response = await fetchImpl(url, {
+      signal: controller.signal,
+      headers: { Accept: "application/json" },
+    });
+    if (!response.ok) {
+      throw new Error(`Open city feed returned status ${response.status}.`);
+    }
+    const payload = await response.json();
+    if (!Array.isArray(payload)) return [];
+    return payload
+      .map(normalizeLiveRow)
+      .filter(item => item.key && item.key !== String(excludeKey || ""))
+      .slice(0, 6);
+  } finally {
+    clearTimeout(timer);
+  }
+}

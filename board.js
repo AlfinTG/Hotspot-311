@@ -5,7 +5,7 @@ import {answerFor, buildSummary, cleanFilter, filterCases} from "./summary.js";
 import {
   formatCount, prettyName, renderAgeBands, renderBoroughs, renderMap, renderProblems,
 } from "./visuals.js";
-import {fetchLive, LIVE_TIMEOUT_MS} from "./live.js";
+import {fetchLive, fetchRelatedReports, LIVE_TIMEOUT_MS} from "./live.js";
 import {readIndia} from "./india.js";
 import {getCityProfile, resolveCityByQuery} from "./map/cities.js";
 import {createGeoMap} from "./map/geospatial.js";
@@ -235,6 +235,23 @@ function fillSelects() {
   for (const entry of options.byProblem) $("filter-problem").add(new Option(prettyName(entry.problem), entry.problem));
   $("filter-borough").value = state.filter.borough;
   $("filter-problem").value = state.filter.problem;
+
+  if ($("submit-borough")) {
+    const prevB = $("submit-borough").value;
+    $("submit-borough").replaceChildren(new Option("Select area…", ""));
+    for (const entry of options.byBorough) {
+      if (entry.borough !== "Unknown") $("submit-borough").add(new Option(entry.borough, entry.borough));
+    }
+    if (prevB) $("submit-borough").value = prevB;
+  }
+  if ($("submit-problem")) {
+    const prevP = $("submit-problem").value;
+    $("submit-problem").replaceChildren(new Option("Select issue type…", ""));
+    for (const entry of options.byProblem) {
+      $("submit-problem").add(new Option(prettyName(entry.problem), entry.problem));
+    }
+    if (prevP) $("submit-problem").value = prevP;
+  }
 }
 
 function localQueue() {
@@ -1210,6 +1227,54 @@ function paintDesk(payload) {
     main.append(manage);
   }
 
+  const relatedSection = document.createElement("section");
+  relatedSection.className = "desk-section";
+  const relatedTitle = document.createElement("h3");
+  relatedTitle.textContent = "Other reports in this area";
+  const relatedBtn = document.createElement("button");
+  relatedBtn.type = "button";
+  relatedBtn.id = "find-related";
+  relatedBtn.className = "button button-ghost";
+  relatedBtn.textContent = "Find related reports";
+  const relatedBox = document.createElement("div");
+  relatedBox.className = "related-list";
+  relatedBtn.addEventListener("click", async () => {
+    relatedBtn.disabled = true;
+    relatedBtn.textContent = "Searching city feed…";
+    relatedBox.replaceChildren();
+    try {
+      const hits = await fetchRelatedReports(item.problem, item.borough, item.key);
+      if (!hits.length) {
+        const empty = document.createElement("p");
+        empty.className = "desk-empty";
+        empty.textContent = "No other matching reports in the open city feed for this area.";
+        relatedBox.append(empty);
+      } else {
+        for (const hit of hits) {
+          const row = document.createElement("div");
+          row.className = "related-item";
+          const left = document.createElement("span");
+          left.textContent = `${hit.key} · ${prettyName(hit.problem)} (${hit.borough})`;
+          const right = document.createElement("span");
+          right.className = "muted";
+          right.textContent = `${hit.status}${hit.opened ? " · " + formatDateTime(hit.opened) : ""}`;
+          row.append(left, right);
+          relatedBox.append(row);
+        }
+      }
+    } catch (error) {
+      const err = document.createElement("p");
+      err.className = "desk-empty";
+      err.textContent = error.message || "Could not reach the open city feed.";
+      relatedBox.append(err);
+    } finally {
+      relatedBtn.disabled = false;
+      relatedBtn.textContent = "Find related reports";
+    }
+  });
+  relatedSection.append(relatedTitle, relatedBtn, relatedBox);
+  main.append(relatedSection);
+
   const historySection = document.createElement("section");
   historySection.className = "desk-section";
   const historyTitle = document.createElement("h3");
@@ -1364,6 +1429,74 @@ function askQuestion(text) {
 
 /* ---------- live feed ---------- */
 
+let lastSyncSeen = null;
+
+function formatSyncTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleTimeString([], {hour: "2-digit", minute: "2-digit", hour12: false});
+}
+
+function updateSyncBadge(status) {
+  const el = $("sync-status");
+  if (!el || !status) return;
+  if (status.lastUpdatedAt) {
+    el.textContent = "Last updated at " + formatSyncTime(status.lastUpdatedAt);
+  } else if (status.lastError) {
+    el.textContent = "Sync unavailable";
+  }
+}
+
+async function runSync(manual = false) {
+  const btn = $("sync-now");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Updating…";
+  }
+  try {
+    const res = await fetch("/api/sync", {method: "POST"});
+    const data = await res.json().catch(() => ({}));
+    updateSyncBadge(data);
+    if (!res.ok || !data.ok) {
+      if (manual) setNotice(data.error || "Could not reach live city feed. Existing data preserved.", true);
+      return;
+    }
+    if (data.lastUpdatedAt && data.lastUpdatedAt !== lastSyncSeen) {
+      lastSyncSeen = data.lastUpdatedAt;
+      if (state.server) await loadServerData();
+      else if (state.source === "live") {
+        const rows = await fetchLive(fetch, LIVE_TIMEOUT_MS, 5000);
+        setCases(rows, "live", "Live feed");
+      }
+    }
+    if (manual) {
+      setNotice(data.added ? `Synced ${data.added} new records.` : "Feed checked; up to date.");
+    }
+  } catch {
+    if (manual) setNotice("Could not reach live city feed. Existing data preserved.", true);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Update now";
+    }
+  }
+}
+
+async function pollSyncStatus() {
+  try {
+    const res = await fetch("/api/sync/status");
+    if (!res.ok) return;
+    const status = await res.json();
+    updateSyncBadge(status);
+    if (status.lastUpdatedAt && status.lastUpdatedAt !== lastSyncSeen) {
+      const initial = lastSyncSeen === null;
+      lastSyncSeen = status.lastUpdatedAt;
+      if (!initial && state.server) await loadServerData();
+    }
+  } catch { /* ignore transient poll errors */ }
+}
+
 async function loadLive() {
   const button = $("live-button");
   if (state.source === "live") {
@@ -1460,6 +1593,48 @@ function wire() {
   });
   $("live-button").addEventListener("click", loadLive);
   $("india-button").addEventListener("click", loadIndia);
+  if ($("sync-now")) {
+    $("sync-now").addEventListener("click", () => runSync(true));
+  }
+  if ($("submit-form")) {
+    $("submit-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const feedback = $("submit-feedback");
+      const btn = $("submit-btn");
+      const borough = $("submit-borough").value.trim();
+      const problem = $("submit-problem").value.trim();
+      const description = $("submit-description").value.trim();
+      const name = $("submit-name").value.trim();
+      const phone = $("submit-phone").value.trim();
+
+      const showFeedback = (msg, isError = false) => {
+        feedback.textContent = msg;
+        feedback.classList.toggle("is-error", isError);
+        feedback.hidden = false;
+      };
+
+      if (!borough) return showFeedback("Please select a ward or borough.", true);
+      if (!problem) return showFeedback("Please select a complaint type.", true);
+      if (description.length < 3) return showFeedback("Please write a short description (at least 3 characters).", true);
+
+      btn.disabled = true;
+      try {
+        const result = await api("/api/complaints", "POST", {borough, problem, description, name, phone});
+        if (result.case) {
+          state.cases = [result.case, ...state.cases];
+          if (state.sampleCases) state.sampleCases = [result.case, ...state.sampleCases];
+        }
+        $("submit-form").reset();
+        fillSelects();
+        await refresh({drill: false});
+        showFeedback(`Thank you — complaint submitted. Case number: ${result.key}`);
+      } catch (error) {
+        showFeedback(error.message || "Could not submit complaint.", true);
+      } finally {
+        btn.disabled = false;
+      }
+    });
+  }
   if ($("geo-city-form")) {
     $("geo-city-form").addEventListener("submit", async event => {
       event.preventDefault();
@@ -1478,14 +1653,6 @@ function wire() {
       } catch (error) {
         setNotice(error.message, true);
       }
-    });
-  }
-  if ($("theme-toggle")) {
-    $("theme-toggle").addEventListener("click", () => {
-      state.theme = state.theme === "dark" ? "light" : "dark";
-      document.documentElement.dataset.theme = state.theme;
-      $("theme-toggle").textContent = state.theme === "dark" ? "Theme: Dark" : "Theme: Light";
-      if (state.summary) paintMap(state.summary);
     });
   }
   if ($("geo-back")) {
@@ -1659,6 +1826,8 @@ async function boot() {
   try {
     await loadSample();
     await checkServer();
+    await pollSyncStatus();
+    setInterval(pollSyncStatus, 30_000);
     applyRoute();
     writeUrl();
   } catch (error) {

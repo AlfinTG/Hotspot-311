@@ -43,6 +43,9 @@
     <a class="rail-item" data-page="reports" href="#/reports" aria-label="Reports" title="Reports">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20V11M12 20V5M19 20v-6"/></svg>
     </a>
+    <a class="rail-item" data-page="submit" href="#/submit" aria-label="Report issue" title="Report issue">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+    </a>
     <a class="rail-item" data-page="about" href="#/about" aria-label="About" title="About">
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v6M12 7.5v.5"/></svg>
     </a>
@@ -56,6 +59,8 @@
         <input id="search" type="search" placeholder="Search key, problem, agency, borough" aria-label="Search requests">
       </form>
       <div class="top-actions">
+        <span class="sync-status" id="sync-status" aria-live="polite"></span>
+        <button id="sync-now" class="button button-ghost" type="button">Update now</button>
         <button id="theme-toggle" class="button button-ghost" type="button" aria-label="Switch theme">Light</button>
         <button id="live-button" class="button button-solid" type="button">Live feed</button>
         <label for="upload" class="button button-ghost file-button">Open CSV
@@ -384,6 +389,45 @@
         </section>
       </div>
 
+      </section>
+
+      <section class="view" id="view-submit" hidden>
+        <header class="view-head">
+          <h1>Report a city issue</h1>
+          <p class="panel-hint">Submit a service request. Optional contact details are kept private and never added to the public map or CSV.</p>
+        </header>
+        <section class="panel submit-panel">
+          <form id="submit-form" class="submit-form" novalidate>
+            <div class="submit-grid">
+              <label class="field">Your name (optional)
+                <input id="submit-name" type="text" placeholder="Citizen name" autocomplete="name">
+              </label>
+              <label class="field">Phone (optional)
+                <input id="submit-phone" type="tel" placeholder="(555) 000-0000" autocomplete="tel">
+              </label>
+              <label class="field">Ward or borough *
+                <select id="submit-borough" required>
+                  <option value="">Select area…</option>
+                </select>
+              </label>
+              <label class="field">Complaint type *
+                <select id="submit-problem" required>
+                  <option value="">Select issue type…</option>
+                </select>
+              </label>
+            </div>
+            <label class="field">Short description *
+              <textarea id="submit-description" rows="3" required placeholder="Describe what happened and where in the area…"></textarea>
+            </label>
+            <label class="field">Photo (optional)
+              <input id="submit-photo" type="file" accept="image/*">
+            </label>
+            <div class="submit-actions">
+              <button id="submit-btn" class="button button-solid" type="submit">Submit complaint</button>
+              <p id="submit-feedback" class="submit-feedback" role="status" aria-live="polite" hidden></p>
+            </div>
+          </form>
+        </section>
       </section>
 
       <section class="view" id="view-about" hidden>

@@ -153,12 +153,10 @@ npm test
   5,000 newest requests. Live rows are not written to the database.
 - Times are read as UTC. The city feed and the sample are both shown in UTC.
 
-## Known gaps
+## Known gaps & recent integrations
 
-- There is no sign-in and no role check. The two roles (Desk Officer and
-  Supervisor) are not built.
-- The week-by-week repeat view is not built. The sample has only four days, so it
-  would show almost nothing.
-- The live feed is not saved to Postgres.
-- A case can have more than one work item. The desk shows all of them; the queue
-  shows the latest.
+- **Citizen submission (`#/submit`, `POST /api/complaints`):** Appends public fields (`Unique Key, Created Date, Closed Date, Agency, Problem, Borough, Status`) to `data/requests.csv` and inserts into Postgres when `DATABASE_URL` is configured. Optional contact details (`Name`, `Phone`) are never written to `data/requests.csv` or exposed on the public map.
+- **Automatic live sync (`server/sync.js`, `POST /api/sync`, `GET /api/sync/status`):** Runs every 2 minutes while the server is running and via **Update now**; deduplicates on `cases.key` when `DATABASE_URL` is configured, preserving citizen-submitted records.
+- **Related reports (`Find related reports` in the case desk):** Currently queries the authorized NYC Open Data feed (`erm2-nwe9.json`) only, matching complaint type and area; additional municipal sources would require authorized integrations.
+- There is no sign-in and no role check (`Desk Officer` / `Supervisor` roles and `ALF-9` week-by-week repeat view are deferred).
+- A case can have more than one work item. The desk shows all of them; the queue shows the latest.

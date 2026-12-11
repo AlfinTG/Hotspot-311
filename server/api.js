@@ -1,7 +1,10 @@
 // The API. One service is the only thing that writes records.
+import fs from "node:fs/promises";
 import express from "express";
 import {query, withClient, databaseConfigured} from "./db.js";
-import {seedFromCsv} from "./seed.js";
+import {DATA_FILE, seedFromCsv} from "./seed.js";
+import {getSyncStatus, syncLiveFeed} from "./sync.js";
+import {normalizeCase} from "../normalize.js";
 
 export const api = express.Router();
 
@@ -104,6 +107,103 @@ api.get("/health", wrap(async (req, res) => {
 api.post("/seed", wrap(async (req, res) => {
   const result = await seedFromCsv();
   res.json({ok: true, ...result});
+}));
+
+let csvWriteQueue = Promise.resolve();
+const recentSubmissions = new Map();
+
+function formatUsTimestamp(date) {
+  const pad = n => String(n).padStart(2, "0");
+  const m = pad(date.getUTCMonth() + 1);
+  const d = pad(date.getUTCDate());
+  const y = date.getUTCFullYear();
+  let h = date.getUTCHours();
+  const period = h >= 12 ? "PM" : "AM";
+  h = h % 12 || 12;
+  return `${m}/${d}/${y} ${pad(h)}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())} ${period}`;
+}
+
+function csvCell(value) {
+  const s = String(value ?? "");
+  return /[",\r\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+api.post("/complaints", wrap(async (req, res) => {
+  const body = req.body || {};
+  const borough = text(body.borough);
+  const problem = text(body.problem);
+  const description = text(body.description);
+  const idempotencyKey = text(body.idempotencyKey);
+
+  if (!borough) return res.status(400).json({error: "Choose a ward or borough."});
+  if (!problem) return res.status(400).json({error: "Choose a complaint type."});
+  if (!description || description.length < 3) {
+    return res.status(400).json({error: "Write a short description (at least 3 characters)."});
+  }
+  if (description.length > 1000) {
+    return res.status(400).json({error: "Keep the description under 1000 characters."});
+  }
+
+  const dedupKey = idempotencyKey || `${borough}|${problem}|${description}`.toLowerCase();
+  const now = Date.now();
+  const prior = recentSubmissions.get(dedupKey);
+  if (prior && now - prior.at < 60_000) {
+    return res.status(409).json({error: "This complaint was already submitted.", key: prior.key});
+  }
+
+  const nowDate = new Date(now);
+  const key = "CIT-" + now.toString(36).toUpperCase() + "-" + Math.random().toString(36).slice(2, 6).toUpperCase();
+  const createdUs = formatUsTimestamp(nowDate);
+  const agency = "Citizen Portal";
+  const status = "Open";
+
+  // Append only the 7 public columns to data/requests.csv (never private contact details).
+  const csvLine = [key, createdUs, "", agency, problem, borough, status].map(csvCell).join(",") + "\n";
+  await (csvWriteQueue = csvWriteQueue.then(async () => {
+    const existing = await fs.readFile(DATA_FILE, "utf8");
+    const prefix = existing.length && !existing.endsWith("\n") ? "\n" : "";
+    await fs.appendFile(DATA_FILE, prefix + csvLine, "utf8");
+  }));
+
+  const persistedTo = ["csv"];
+  if (databaseConfigured()) {
+    await withClient(async client => {
+      await client.query(
+        "insert into cases (key, opened, closed, agency, problem, borough, status, source)" +
+        " values ($1,$2,null,$3,$4,$5,$6,'citizen')",
+        [key, nowDate, agency, problem, borough, status],
+      );
+      await client.query(
+        "insert into history (case_key, action, old_state, new_state, note, \"by\")" +
+        " values ($1,'citizen_submitted',null,'open',$2,'Citizen Portal')",
+        [key, description],
+      );
+    });
+    persistedTo.push("database");
+  }
+
+  recentSubmissions.set(dedupKey, {key, at: now});
+  const normalized = normalizeCase({
+    key,
+    opened: createdUs,
+    closed: "",
+    agency,
+    problem,
+    borough,
+    status,
+    title: description,
+  }, "citizen");
+
+  res.status(201).json({ok: true, key, case: normalized, persistedTo});
+}));
+
+api.get("/sync/status", wrap(async (req, res) => {
+  res.json(getSyncStatus());
+}));
+
+api.post("/sync", wrap(async (req, res) => {
+  const result = await syncLiveFeed();
+  res.status(result.ok ? 200 : 502).json(result);
 }));
 
 api.get("/summary", wrap(async (req, res) => {

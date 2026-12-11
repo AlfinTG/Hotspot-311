@@ -1,7 +1,7 @@
 // Hash routing. Each page has its own address and keeps the filters.
 import {cleanFilter} from "./summary.js";
 
-export const PAGES = ["overview", "cases", "queue", "map", "reports", "about"];
+export const PAGES = ["overview", "cases", "queue", "map", "reports", "submit", "about"];
 
 export const PAGE_LABELS = {
   overview: "Overview",
@@ -9,6 +9,7 @@ export const PAGE_LABELS = {
   queue: "Queue",
   map: "Map",
   reports: "Reports",
+  submit: "Report issue",
   about: "About",
 };
 

@@ -28,7 +28,10 @@ data is not public, so we ship a labelled Indian sample to show the same screen
 for an Indian city. `data/requests-india.csv` holds 400 requests for the fictional
 city of Nagar: 12 wards, 6 complaint types, and a few rows with Hindi or Marathi
 case text. Use **Load Indian sample** in the toolbar. The screen then shows
-"Sample data — fictional city". The New York feed stays the default.
+"Sample data — fictional city". The New York feed stays the default. Hindi and
+Marathi case text shows in the original with an English line under it, from a
+fixed small dictionary in `i18n.js`. A real city would call a translation
+service here.
 
 ## The screen
 

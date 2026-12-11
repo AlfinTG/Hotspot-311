@@ -291,6 +291,33 @@ test("C4 a patch to closed without proof is also refused", {skip}, async () => {
   assert.equal(patched.body.state, "in_progress");
 });
 
+test("PART B a case note is written to history with who wrote it", {skip}, async () => {
+  const list = await get("/api/cases?status=open&limit=1");
+  const key = list.body.rows[0].key;
+
+  const empty = await post("/api/cases/" + key + "/note", {});
+  assert.equal(empty.status, 400);
+  assert.match(empty.body.error, /short note/i);
+
+  const saved = await post("/api/cases/" + key + "/note", {
+    note: "Officer called the ward office.",
+    by: "Arijit",
+  });
+  assert.equal(saved.status, 201);
+  assert.equal(saved.body.action, "note_added");
+  assert.equal(saved.body.by, "Arijit");
+
+  const detail = await get("/api/cases/" + key);
+  const note = detail.body.history.find(row => row.action === "note_added");
+  assert.ok(note, "the panel timeline gets the note");
+  assert.match(note.note, /ward office/);
+  assert.equal(note.by, "Arijit");
+  assert.ok(note.at);
+
+  const missing = await post("/api/cases/nope/note", {note: "hello"});
+  assert.equal(missing.status, 404);
+});
+
 test("GET /api/history needs a case key", {skip}, async () => {
   const missing = await get("/api/history");
   assert.equal(missing.status, 400);

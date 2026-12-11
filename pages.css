@@ -1,0 +1,89 @@
+/* Pages behind the rail. The map drawing is not styled here. */
+
+.view[hidden] { display: none; }
+#view-reports .band-charts { grid-template-columns: 1fr; }
+#view-reports .band-charts .panel { grid-column: auto; min-height: 0; }
+#view-reports .panel + .panel { margin-top: 10px; }
+.view-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 10px;
+  margin: 14px 0 10px;
+}
+.view-head h1 { font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+.view-head .panel-hint { flex: 1 1 320px; }
+.view-head .button { margin-left: auto; }
+
+.rail-item.is-current,
+.rail-item[aria-current="page"] {
+  background: var(--accent-soft);
+  color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent-line);
+}
+
+.field.inline { flex-direction: row; align-items: center; gap: 6px; }
+.field.inline select { min-width: 160px; }
+
+.table-scroll.tall, .queue-scroll.tall { max-height: 560px; }
+.queue-scroll.tall { max-height: 620px; }
+
+.panel-queue-full { margin-bottom: 10px; }
+.band-mapfull { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
+.band-mapfull .panel-map { min-height: 540px; }
+.map-numbers { min-height: 0; }
+.map-numbers .rank-list { display: grid; gap: 6px; }
+.map-numbers .rank-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.map-numbers .rank-button:hover { border-color: var(--accent-line); color: var(--text); }
+.map-numbers .rank-value { color: var(--text); font-variant-numeric: tabular-nums; }
+.case-table tbody tr.case-row { cursor: pointer; }
+.case-table tbody tr.case-row:hover { background: var(--panel-2); }
+
+.about-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.about-block h2 { font-size: 13px; margin-bottom: 6px; }
+.about-block p { color: var(--muted); font-size: 12.5px; line-height: 1.6; }
+.about-block.wide { grid-column: 1 / -1; }
+.about-steps { margin: 0; padding-left: 18px; list-style: decimal; color: var(--muted); font-size: 12.5px; line-height: 1.7; }
+.about-steps li { margin-bottom: 4px; }
+
+@media (max-width: 1100px) {
+  .band-mapfull { grid-template-columns: 1fr; }
+}
+@media (max-width: 860px) {
+  .view-head { margin-top: 10px; }
+  .view-head h1 { font-size: 18px; }
+  .about-grid { grid-template-columns: 1fr; }
+  .about-block.wide { grid-column: auto; }
+  .table-scroll.tall, .queue-scroll.tall { max-height: 420px; }
+  .band-mapfull .panel-map { min-height: 0; }
+}
+
+@media print {
+  .rail, .topbar, .page-foot, #page-tools, .view-head .button, .toast, .panel-scrim, .case-panel { display: none !important; }
+  body { background: #fff; color: #111; }
+  .shell { margin: 0; padding: 0; }
+  .view[hidden] { display: none !important; }
+  .band-charts { display: block; }
+  .band-charts .panel { break-inside: avoid; margin-bottom: 14px; }
+  .panel { border-color: #ccc; background: #fff; color: #111; }
+}

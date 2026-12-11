@@ -7,9 +7,16 @@ import {
 } from "./visuals.js";
 import {fetchLive, LIVE_TIMEOUT_MS} from "./live.js";
 import {readIndia} from "./india.js";
+import {repeatGroups, triageCases} from "./triage.js";
+import {buildBrief} from "./brief.js";
+import {englishFor} from "./i18n.js";
+import {ASK_EXAMPLES, answerQuestion} from "./ask.js";
+import {rowsToCsv} from "./export.js";
+import {PAGES, PAGE_LABELS, hashFor, parseHash} from "./router.js";
 
 const $ = id => document.getElementById(id);
 const PAGE = 200;
+const ROSTER = ["Alfin Tom George", "Arijit", "Desk officer", "Field crew A", "Field crew B"];
 
 const state = {
   cases: [],
@@ -24,6 +31,10 @@ const state = {
   deskKey: null,
   deskNote: null,
   showAllProblems: false,
+  askRows: null,
+  page: "overview",
+  caseSort: "age",
+  casesLimit: 50,
 };
 
 const number = value => Number(value || 0).toLocaleString("en-US");
@@ -54,8 +65,148 @@ function filterParams(extra = {}) {
   if (owner) params.set("owner", owner);
   if (due) params.set("due", due);
   if (closedDay) params.set("closedDay", closedDay);
+  if (state.filter.priority) params.set("priority", state.filter.priority);
   for (const [key, value] of Object.entries(extra)) params.set(key, String(value));
   return params;
+}
+
+function readUrl() {
+  return parseHash(location.hash).filter;
+}
+
+function writeUrl() {
+  history.replaceState(null, "", location.pathname + hashFor(state.page, state.filter));
+}
+
+/** Show one page, move the shared blocks into it and mark the rail. */
+function applyRoute() {
+  const route = parseHash(location.hash);
+  state.page = PAGES.includes(route.page) ? route.page : "overview";
+  for (const page of PAGES) {
+    const view = $("view-" + page);
+    if (view) view.hidden = page !== state.page;
+  }
+  for (const link of document.querySelectorAll("[data-page]")) {
+    const on = link.dataset.page === state.page;
+    link.classList.toggle("is-current", on);
+    if (on) link.setAttribute("aria-current", "page");
+    else link.removeAttribute("aria-current");
+  }
+  $("crumb-view").textContent = PAGE_LABELS[state.page];
+  document.title = "Hotspot 311 — " + PAGE_LABELS[state.page];
+
+  const view = $("view-" + state.page);
+  const toolsSlot = view.querySelector('[data-slot="tools"]');
+  (toolsSlot || $("tools-home")).append($("page-tools"));
+
+  const mapSlot = view.querySelector('[data-slot="map"]');
+  if (mapSlot) mapSlot.append($("map-panel"));
+
+  const repeat = $("repeat-panel");
+  repeat.hidden = state.page !== "queue";
+  if (state.page === "queue") view.querySelector('[data-slot="repeat"]').append(repeat);
+
+  paintPageBlocks();
+}
+
+function paintPageBlocks() {
+  const summary = state.summary || buildSummary(state.cases, state.filter);
+  paintCases(summary);
+  paintQueuePage(summary);
+  paintMapNumbers(summary);
+}
+
+function triageMap(summary = state.summary) {
+  const asOf = summary?.asOf ? Date.parse(summary.asOf) : null;
+  return asOf ? triageCases(state.cases, asOf) : new Map();
+}
+
+function paintCases(summary) {
+  const body = $("cases-body");
+  if (!body) return;
+  const rows = filterCases(state.cases, state.filter);
+  const triage = triageMap(summary);
+  const rank = item => ({High: 3, Medium: 2, Low: 1}[triage.get(item.key)?.priority] || 0);
+  if (state.caseSort === "priority") {
+    rows.sort((left, right) => rank(right) - rank(left) || (right.opened || 0) - (left.opened || 0));
+  } else if (state.caseSort === "ward") {
+    rows.sort((left, right) => left.borough.localeCompare(right.borough) || (right.opened || 0) - (left.opened || 0));
+  } else {
+    rows.sort((left, right) => (left.opened || 0) - (right.opened || 0));
+  }
+  body.replaceChildren();
+  for (const item of rows.slice(0, state.casesLimit)) body.append(caseRow(item, {fromServer: false}));
+  if (!rows.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 6;
+    cell.className = "no-data";
+    cell.textContent = "No cases match this view. Clear a filter to see the city again.";
+    row.append(cell);
+    body.append(row);
+  }
+  $("cases-meta").textContent = number(Math.min(state.casesLimit, rows.length)) + " of " + number(rows.length) + " cases";
+  $("cases-more").hidden = rows.length <= state.casesLimit;
+}
+
+function paintQueuePage(summary) {
+  const body = $("queue-page-body");
+  if (!body) return;
+  body.replaceChildren();
+  for (const row of state.queue) body.append(queueRow(row));
+  if (!state.queue.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 7;
+    cell.className = "no-data";
+    cell.textContent = "No open cases in this view.";
+    row.append(cell);
+    body.append(row);
+  }
+  $("queue-page-meta").textContent = state.queue.length + " shown · " +
+    number(summary.totals.open) + " open";
+}
+
+function paintMapNumbers(summary) {
+  const list = $("map-numbers-list");
+  if (!list) return;
+  list.replaceChildren();
+  const wards = summary.byBorough.filter(entry => entry.borough !== "Unknown");
+  for (const entry of wards) {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "rank-button";
+    button.addEventListener("click", () => pickBorough(entry.borough));
+    const name = document.createElement("span");
+    name.className = "rank-name";
+    name.textContent = entry.borough;
+    const value = document.createElement("span");
+    value.className = "rank-value";
+    value.textContent = number(entry.open);
+    button.append(name, value);
+    item.append(button);
+    list.append(item);
+  }
+  $("map-numbers-meta").textContent = wards.length + " wards · " + number(summary.totals.open) + " open";
+}
+
+let toastTimer = null;
+function toast(text) {
+  const line = $("toast");
+  if (!line) return;
+  line.textContent = text;
+  line.classList.add("is-on");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => line.classList.remove("is-on"), 2600);
+}
+
+function applyTheme(theme) {
+  const next = theme === "light" ? "light" : "dark";
+  document.documentElement.dataset.theme = next;
+  try { localStorage.setItem("hotspot-theme", next); } catch { /* private mode */ }
+  const button = $("theme-toggle");
+  if (button) button.textContent = next === "light" ? "Dark" : "Light";
 }
 
 function scopeParams() {
@@ -104,6 +255,13 @@ function setCases(cases, source, label) {
   $("crumb-view").textContent = source === "live" ? "Live feed" : "City Overview";
   $("dataset-note").hidden = source !== "india";
   $("india-button").textContent = source === "india" ? "Back to New York" : "Load Indian sample";
+  $("foot-source").textContent = source === "india"
+    ? "Sample: 400 requests for the fictional city of Nagar. Not real city data."
+    : source === "live"
+      ? "Live: the newest 5,000 requests from NYC Open Data."
+      : source === "upload"
+        ? "Your file: " + label + "."
+        : "Sample: 8,000 requests from NYC Open Data, 4 to 30 August 2026.";
   hideDrill();
   $("desk").hidden = true;
   fillSelects();
@@ -197,6 +355,7 @@ async function refresh({drill = Boolean(state.drill) && !$("drill").hidden, rese
     state.queue = localQueue();
   }
   render();
+  writeUrl();
   if (drill) await openDrill(false);
   else if (reset) hideDrill();
 }
@@ -212,7 +371,22 @@ function render() {
   paintBoroughs(summary);
   paintProblems(summary);
   paintAge(summary);
+  paintRepeat(summary);
   paintControls(summary);
+  paintShowing(summary);
+  paintCases(summary);
+  paintQueuePage(summary);
+  paintMapNumbers(summary);
+  document.querySelector("main")?.classList.remove("is-loading");
+}
+
+function paintShowing(summary) {
+  const active = state.filter.status !== "all" || ["borough", "problem", "priority", "q", "age", "owner", "due", "closedDay"]
+    .some(key => state.filter[key]);
+  $("showing").textContent = active
+    ? "Showing " + number(summary.totals.total) + " of " + number(state.cases.length) + " cases"
+    : "";
+  $("empty-state").hidden = summary.totals.total !== 0;
 }
 
 function paintAnswer(summary) {
@@ -272,6 +446,7 @@ function queueRow(row) {
   if (row.pastDue) tr.className = "is-past-due";
   tr.title = "Open case " + row.key + " at the desk";
   tr.addEventListener("click", () => openCase(row.key));
+  const triage = row.triage;
 
   const keyCell = document.createElement("td");
   const key = document.createElement("button");
@@ -286,35 +461,54 @@ function queueRow(row) {
 
   const problem = document.createElement("td");
   problem.textContent = prettyName(row.problem) || "Not stated";
+  if (triage) {
+    const reason = document.createElement("span");
+    reason.className = "queue-reason";
+    reason.textContent = triage.reason;
+    problem.append(reason);
+  }
   const borough = document.createElement("td");
   borough.textContent = row.borough || "Unknown";
   const owner = document.createElement("td");
   owner.className = row.owner ? "queue-owner" : "queue-missing";
   owner.textContent = row.owner || "Unassigned";
   const due = document.createElement("td");
-  if (row.due) {
-    due.textContent = row.due.slice(0, 10);
+  const dueValue = row.due ? row.due.slice(0, 10) : triage ? new Date(triage.due).toISOString().slice(0, 10) : null;
+  if (dueValue) {
+    due.textContent = dueValue;
     if (row.pastDue) due.className = "past-flag";
   } else {
     due.className = "queue-missing";
     due.textContent = "—";
   }
-  const stateCell = document.createElement("td");
-  const tag = document.createElement("span");
-  tag.className = "status-tag " + (row.state === "closed" ? "is-closed" : "is-open");
-  tag.textContent = (row.state || "open").replaceAll("_", " ");
-  stateCell.append(tag);
+  const priorityCell = document.createElement("td");
+  if (triage) {
+    const tag = document.createElement("span");
+    tag.className = "priority priority-" + triage.priority.toLowerCase();
+    tag.textContent = triage.priority;
+    tag.title = "Score " + triage.score + " of 14";
+    priorityCell.append(tag);
+  } else {
+    priorityCell.className = "queue-missing";
+    priorityCell.textContent = "—";
+  }
   const arrow = document.createElement("td");
   arrow.className = "queue-arrow";
   arrow.textContent = "→";
 
-  tr.append(keyCell, problem, borough, owner, due, stateCell, arrow);
+  tr.append(keyCell, problem, borough, owner, due, priorityCell, arrow);
   return tr;
 }
 
 function paintQueue(summary) {
   const body = $("queue-body");
   body.replaceChildren();
+  const asOf = summary.asOf ? Date.parse(summary.asOf) : null;
+  const triage = asOf ? triageCases(state.cases, asOf) : new Map();
+  const byKey = new Map(state.cases.map(item => [item.key, item]));
+  state.queue = state.queue
+    .map(row => ({...row, triage: triage.get(row.key), item: byKey.get(row.key)}))
+    .sort((left, right) => (right.triage ? right.triage.score : 0) - (left.triage ? left.triage.score : 0));
   if (!state.queue.length) {
     const tr = document.createElement("tr");
     const cell = document.createElement("td");
@@ -327,8 +521,51 @@ function paintQueue(summary) {
     for (const row of state.queue) body.append(queueRow(row));
   }
   const past = state.queue.filter(row => row.pastDue).length;
+  const high = state.queue.filter(row => row.triage && row.triage.priority === "High").length;
   $("queue-meta").textContent = state.queue.length + " shown · " + number(summary.totals.open) +
-    " open" + (past ? " · " + past + " past due" : "");
+    " open" + (high ? " · " + high + " high" : "") + (past ? " · " + past + " past due" : "");
+}
+
+function paintRepeat(summary) {
+  const asOf = summary.asOf ? Date.parse(summary.asOf) : null;
+  const groups = asOf ? repeatGroups(state.cases, asOf) : [];
+  const body = $("repeat-body");
+  body.replaceChildren();
+  if (!groups.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.className = "no-data";
+    cell.textContent = "No repeats in this view.";
+    row.append(cell);
+    body.append(row);
+  } else {
+    for (const group of groups) {
+      const row = document.createElement("tr");
+      row.title = "Open " + group.problem + " in " + group.borough;
+      row.addEventListener("click", () => {
+        state.filter.problem = group.problem;
+        state.filter.borough = group.borough;
+        state.filter.status = "all";
+        state.filter.age = "";
+        state.filter.owner = "";
+        state.filter.due = "";
+        state.filter.closedDay = "";
+        refresh({drill: true});
+      });
+      const type = document.createElement("td");
+      type.textContent = prettyName(group.problem);
+      const ward = document.createElement("td");
+      ward.textContent = group.borough;
+      const total = document.createElement("td");
+      total.textContent = number(group.total);
+      const open = document.createElement("td");
+      open.textContent = number(group.open);
+      row.append(type, ward, total, open);
+      body.append(row);
+    }
+  }
+  $("repeat-meta").textContent = groups.length + " groups · 30 days to " + referenceShort(summary);
 }
 
 function paintBoroughs(summary) {
@@ -375,6 +612,7 @@ function paintControls(summary) {
   $("filter-problem").value = state.filter.problem;
   $("filter-status").value = state.filter.status;
   $("search").value = state.filter.q;
+  $("filter-priority").value = state.filter.priority;
   paintChips(summary);
 }
 
@@ -459,17 +697,32 @@ function hideDrill() {
 
 function caseRow(item, {fromServer}) {
   const row = document.createElement("tr");
+  row.className = "case-row";
+  row.title = "Open case " + item.key;
+  row.addEventListener("click", () => openCase(item.key));
   const keyCell = document.createElement("td");
   const keyButton = document.createElement("button");
   keyButton.type = "button";
   keyButton.className = "case-key";
   keyButton.textContent = item.key;
   keyButton.title = "Open " + item.key + " at the desk";
-  keyButton.addEventListener("click", () => openCase(item.key));
+  keyButton.addEventListener("click", event => {
+    event.stopPropagation();
+    openCase(item.key);
+  });
   keyCell.append(keyButton);
 
   const problem = document.createElement("td");
   problem.textContent = prettyName(item.problem) || "Not stated";
+  if (item.title) {
+    const original = document.createElement("span");
+    original.className = "case-title";
+    original.textContent = item.title;
+    const english = document.createElement("span");
+    english.className = "case-title-en";
+    english.textContent = englishFor(item.title);
+    problem.append(original, english);
+  }
   const agency = document.createElement("td");
   agency.textContent = item.agency || "—";
   const borough = document.createElement("td");
@@ -583,8 +836,104 @@ async function openCase(key) {
   state.deskKey = key;
   state.deskNote = null;
   $("desk").hidden = false;
+  $("panel-scrim").hidden = false;
+  $("desk-sub").textContent = state.server ? "Live record with history." : "Read-only from the loaded file.";
   await loadDesk();
-  $("desk").scrollIntoView({behavior: "smooth", block: "start"});
+}
+
+function closePanel() {
+  state.deskKey = null;
+  $("desk").hidden = true;
+  $("panel-scrim").hidden = true;
+}
+
+function panelTriage(key) {
+  const asOf = state.summary?.asOf ? Date.parse(state.summary.asOf) : null;
+  return asOf ? triageCases(state.cases, asOf).get(key) || null : null;
+}
+
+function repeatPeers(item) {
+  if (!item) return [];
+  return state.cases.filter(other => other.key !== item.key &&
+    other.problem === item.problem && other.borough === item.borough &&
+    Math.abs(other.opened - item.opened) <= 30 * 86400000)
+    .sort((left, right) => (right.opened || 0) - (left.opened || 0))
+    .slice(0, 5);
+}
+
+function factList(pairs) {
+  const dl = document.createElement("dl");
+  for (const [label, value] of pairs) {
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+    const dd = document.createElement("dd");
+    dd.textContent = value || "—";
+    dl.append(dt, dd);
+  }
+  return dl;
+}
+
+function paintReadOnly(key) {
+  const item = state.cases.find(entry => entry.key === key);
+  const body = deskBody();
+  if (!item) {
+    showDeskEmpty("That case is not in the loaded file.");
+    return;
+  }
+  const entry = panelTriage(key);
+  const peers = repeatPeers(item);
+  const wrapper = document.createElement("div");
+  wrapper.className = "desk-grid";
+  const summary = document.createElement("div");
+  summary.className = "case-summary";
+  const id = document.createElement("p");
+  id.className = "case-id";
+  id.textContent = item.key;
+  summary.append(id, factList([
+    ["Case text", item.title
+      ? item.title + (englishFor(item.title) ? "\n" + englishFor(item.title) : "")
+      : "—"],
+    ["Ward", item.borough],
+    ["Type", prettyName(item.problem)],
+    ["Created", formatDateTime(item.opened)],
+    ["Age", entry ? Math.round(entry.ageDays) + " days" : "—"],
+    ["Status", item.status],
+    ["Priority", entry ? entry.reason : "—"],
+    ["Repeat count", entry ? String(entry.repeat) : "—"],
+    ["Owner", "Unassigned"],
+    ["Due", entry ? new Date(entry.due).toISOString().slice(0, 10) : "—"],
+  ]));
+
+  const main = document.createElement("div");
+  main.className = "desk-main";
+  const offline = document.createElement("p");
+  offline.className = "desk-empty";
+  offline.textContent = "Read-only. Connect the database to change the owner, add a note or close the case.";
+  main.append(offline);
+
+  if (peers.length) {
+    const section = document.createElement("section");
+    section.className = "desk-section";
+    const title = document.createElement("h3");
+    title.textContent = "Other cases in this repeat group";
+    section.append(title, factList(peers.map(peer => [
+      peer.key, formatDay(peer.opened) + " · " + peer.status,
+    ])));
+    main.append(section);
+  }
+
+  const section = document.createElement("section");
+  section.className = "desk-section";
+  const title = document.createElement("h3");
+  title.textContent = "History · oldest first";
+  const timeline = [["Created", formatDateTime(item.opened)]];
+  if (item.closed) timeline.push(["Closed", formatDateTime(item.closed)]);
+  section.append(title, factList(timeline));
+  main.append(section);
+
+  wrapper.append(summary, main);
+  body.append(wrapper);
+  body.append(wrapper);
 }
 
 function deskBody() {
@@ -606,8 +955,7 @@ async function loadDesk() {
     return;
   }
   if (!state.server) {
-    showDeskEmpty("The desk needs the server and the database. " +
-      "Set DATABASE_URL, run npm run seed, then reload. The lists above still work from the file.");
+    paintReadOnly(key);
     return;
   }
   try {
@@ -622,6 +970,8 @@ function paintDesk(payload) {
   const item = payload.case;
   const workItems = payload.workItems || [];
   const history = payload.history || [];
+  const entry = panelTriage(item.key);
+  const latestWork = workItems[workItems.length - 1] || null;
   const body = $("desk-body");
   body.replaceChildren();
 
@@ -647,6 +997,31 @@ function paintDesk(payload) {
     dt.textContent = label;
     const dd = document.createElement("dd");
     dd.textContent = value || "—";
+    dl.append(dt, dd);
+  }
+  const extraFacts = [
+    ["Age", entry ? Math.round(entry.ageDays) + " days" : "—"],
+    ["Priority", entry ? entry.reason : "—"],
+    ["Repeat count", entry ? String(entry.repeat) : "—"],
+    ["Owner", latestWork?.owner || "Unassigned"],
+    ["Due", latestWork?.due ? String(latestWork.due).slice(0, 10) : "—"],
+  ];
+  for (const [label, value] of extraFacts) {
+    const dt = document.createElement("dt");
+    dt.textContent = label;
+    const dd = document.createElement("dd");
+    dd.textContent = value || "—";
+    dl.append(dt, dd);
+  }
+  if (item.title) {
+    const dt = document.createElement("dt");
+    dt.textContent = "Case text";
+    const dd = document.createElement("dd");
+    dd.textContent = item.title;
+    const english = document.createElement("span");
+    english.className = "case-title-en";
+    english.textContent = englishFor(item.title);
+    dd.append(english);
     dl.append(dt, dd);
   }
   summary.append(id, dl);
@@ -710,10 +1085,76 @@ function paintDesk(payload) {
   takeSection.append(takeTitle, form);
   main.append(takeSection);
 
+  if (latestWork) {
+    const manage = document.createElement("section");
+    manage.className = "desk-section";
+    const manageTitle = document.createElement("h3");
+    manageTitle.textContent = "Change this case";
+
+    const reassign = document.createElement("form");
+    reassign.className = "desk-form";
+    const roster = document.createElement("select");
+    roster.name = "owner";
+    for (const name of ROSTER) roster.add(new Option(name, name));
+    roster.value = ROSTER.includes(latestWork.owner) ? latestWork.owner : ROSTER[0];
+    const assign = document.createElement("button");
+    assign.type = "submit";
+    assign.className = "button button-ghost";
+    assign.textContent = "Reassign owner";
+    reassign.append(field("Owner", roster), assign);
+    reassign.addEventListener("submit", async event => {
+      event.preventDefault();
+      assign.disabled = true;
+      try {
+        await api("/api/work-items/" + latestWork.id, "PATCH", {
+          owner: roster.value,
+          by: "Desk officer",
+          note: "Reassigned to " + roster.value,
+        });
+        state.deskNote = {text: "Owner changed to " + roster.value + ".", good: true};
+        toast("Owner changed");
+        await loadDesk();
+        await refresh({drill: false, reset: false});
+      } catch (error) {
+        state.deskNote = {text: error.message, good: false};
+        await loadDesk();
+      }
+    });
+
+    const noteForm = document.createElement("form");
+    noteForm.className = "desk-form wide";
+    const noteInput = textInput("note", {required: true, maxLength: 2000, placeholder: "A short note about this case"});
+    const noteBy = textInput("by", {value: "Desk officer"});
+    const noteSave = document.createElement("button");
+    noteSave.type = "submit";
+    noteSave.className = "button button-ghost";
+    noteSave.textContent = "Save note";
+    noteForm.append(field("Note", noteInput), field("By", noteBy), noteSave);
+    noteForm.addEventListener("submit", async event => {
+      event.preventDefault();
+      noteSave.disabled = true;
+      try {
+        await api("/api/cases/" + encodeURIComponent(item.key) + "/note", "POST", {
+          note: noteInput.value.trim(),
+          by: noteBy.value.trim() || "Desk officer",
+        });
+        state.deskNote = {text: "Note saved on " + item.key + ".", good: true};
+        toast("Note saved");
+        await loadDesk();
+      } catch (error) {
+        state.deskNote = {text: error.message, good: false};
+        await loadDesk();
+      }
+    });
+
+    manage.append(manageTitle, reassign, noteForm);
+    main.append(manage);
+  }
+
   const historySection = document.createElement("section");
   historySection.className = "desk-section";
   const historyTitle = document.createElement("h3");
-  historyTitle.textContent = "History · newest first";
+  historyTitle.textContent = "History · oldest first";
   historySection.append(historyTitle);
   if (!history.length) {
     const line = document.createElement("p");
@@ -723,7 +1164,7 @@ function paintDesk(payload) {
   } else {
     const list = document.createElement("div");
     list.className = "history-list";
-    for (const entry of history) {
+    for (const entry of [...history].reverse()) {
       const row = document.createElement("div");
       row.className = "history-row";
       const time = document.createElement("time");
@@ -825,6 +1266,7 @@ function workCard(work) {
           by: by.value.trim() || "Desk officer",
         });
         state.deskNote = {text: "Case closed. A history row was written.", good: true};
+        toast("Case closed");
         await loadDesk();
         await refresh({drill: false, reset: false});
       } catch (error) {
@@ -842,6 +1284,23 @@ function workCard(work) {
 
   card.append(actions);
   return card;
+}
+
+/* ---------- ask box ---------- */
+
+function askQuestion(text) {
+  const question = String(text || "").trim();
+  if (!question) return;
+  const answer = answerQuestion({
+    cases: state.cases,
+    summary: state.summary || buildSummary(state.cases, state.filter),
+    question,
+  });
+  state.askRows = answer.rows;
+  $("ask-lead").textContent = answer.lead;
+  $("ask-detail").textContent = answer.detail || "";
+  $("ask-answer").hidden = false;
+  $("ask-rows").hidden = !answer.rows;
 }
 
 /* ---------- live feed ---------- */
@@ -878,6 +1337,30 @@ async function loadLive() {
 
 /* ---------- wiring ---------- */
 
+function clearFilters() {
+  state.filter = cleanFilter({status: "all"});
+  state.drillSort = "opened_desc";
+  hideDrill();
+  closePanel();
+  $("ask-answer").hidden = true;
+  refresh({drill: false});
+  toast("Filters cleared");
+}
+
+function exportRows() {
+  const rows = filterCases(state.cases, state.filter);
+  const blob = new Blob([rowsToCsv(rows)], {type: "text/csv;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "hotspot-311-rows.csv";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  toast("Export started — " + rows.length + " rows.");
+}
+
 function clearAdvanced() {
   state.filter.age = "";
   state.filter.owner = "";
@@ -902,13 +1385,7 @@ function wire() {
     state.filter.status = event.target.value;
     refresh();
   });
-  $("clear-filters").addEventListener("click", () => {
-    state.filter = cleanFilter({status: "all"});
-    state.drillSort = "opened_desc";
-    hideDrill();
-    $("desk").hidden = true;
-    refresh({drill: false});
-  });
+  $("clear-filters").addEventListener("click", clearFilters);
   $("search-form").addEventListener("submit", event => {
     event.preventDefault();
     state.filter.q = $("search").value.trim();
@@ -922,9 +1399,92 @@ function wire() {
   });
   $("live-button").addEventListener("click", loadLive);
   $("india-button").addEventListener("click", loadIndia);
+  $("brief-button").addEventListener("click", () => {
+    $("brief-text").textContent = buildBrief({
+      summary: state.summary,
+      cases: state.cases,
+      filter: state.filter,
+    });
+    $("brief").hidden = false;
+    $("brief").scrollIntoView({behavior: "smooth", block: "start"});
+  });
+  $("brief-close").addEventListener("click", () => { $("brief").hidden = true; });
+  $("brief-copy").addEventListener("click", async () => {
+    const button = $("brief-copy");
+    try {
+      await navigator.clipboard.writeText($("brief-text").textContent);
+      button.textContent = "Copied";
+    } catch {
+      const range = document.createRange();
+      range.selectNodeContents($("brief-text"));
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      button.textContent = "Press Ctrl+C";
+    }
+    setTimeout(() => { button.textContent = "Copy"; }, 1800);
+  });
+  $("filter-priority").addEventListener("change", event => {
+    state.filter.priority = event.target.value;
+    refresh({drill: true});
+  });
+  $("copy-link").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      toast("Link copied.");
+    } catch {
+      toast("Copy the address bar link.");
+    }
+  });
+  $("export-csv").addEventListener("click", exportRows);
+  $("case-sort").addEventListener("change", event => {
+    state.caseSort = event.target.value;
+    state.casesLimit = 50;
+    paintCases(state.summary || buildSummary(state.cases, state.filter));
+  });
+  $("cases-more").addEventListener("click", () => {
+    state.casesLimit += 100;
+    paintCases(state.summary || buildSummary(state.cases, state.filter));
+  });
+  $("print-report").addEventListener("click", () => window.print());
+  window.addEventListener("hashchange", () => {
+    const route = parseHash(location.hash);
+    const page = PAGES.includes(route.page) ? route.page : "overview";
+    state.page = page;
+    state.filter = cleanFilter(route.filter);
+    state.casesLimit = 50;
+    applyRoute();
+    refresh({drill: false});
+  });
+  $("empty-clear").addEventListener("click", clearFilters);
+  $("desk-close").addEventListener("click", closePanel);
+  $("panel-scrim").addEventListener("click", closePanel);
+  $("theme-toggle").addEventListener("click", () => {
+    applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+  });
   $("show-all-problems").addEventListener("click", () => {
     state.showAllProblems = !state.showAllProblems;
     if (state.summary) paintProblems(state.summary);
+  });
+  $("ask-chips").replaceChildren(...ASK_EXAMPLES.map(text => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "ask-chip";
+    chip.textContent = text;
+    chip.addEventListener("click", () => {
+      $("ask-input").value = text;
+      askQuestion(text);
+    });
+    return chip;
+  }));
+  $("ask-form").addEventListener("submit", event => {
+    event.preventDefault();
+    askQuestion($("ask-input").value);
+  });
+  $("ask-rows").addEventListener("click", () => {
+    if (!state.askRows) return;
+    state.filter = cleanFilter({...state.filter, ...state.askRows});
+    refresh({drill: true});
   });
   $("drill-close").addEventListener("click", () => {
     hideDrill();
@@ -968,10 +1528,20 @@ function wire() {
 }
 
 async function boot() {
+  document.querySelector("main")?.classList.add("is-loading");
+  let savedTheme = "dark";
+  try { savedTheme = localStorage.getItem("hotspot-theme") || "dark"; } catch { /* private mode */ }
+  applyTheme(savedTheme);
+  const route = parseHash(location.hash);
+  state.page = PAGES.includes(route.page) ? route.page : "overview";
+  state.filter = cleanFilter(route.filter);
+  if (!location.hash) history.replaceState(null, "", location.pathname + "#/overview");
   wire();
   try {
     await loadSample();
     await checkServer();
+    applyRoute();
+    writeUrl();
   } catch (error) {
     $("answer").textContent = "The sample file could not be opened.";
     $("answer-detail").textContent = "Open a CSV with the same columns to continue.";

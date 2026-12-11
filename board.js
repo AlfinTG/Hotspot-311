@@ -7,6 +7,9 @@ import {
 } from "./visuals.js";
 import {fetchLive, LIVE_TIMEOUT_MS} from "./live.js";
 import {readIndia} from "./india.js";
+import {getCityProfile, resolveCityByQuery} from "./map/cities.js";
+import {createGeoMap} from "./map/geospatial.js";
+import {buildDepartmentFeatures, extractComplaintFeatures} from "./map/intelligence.js";
 
 const $ = id => document.getElementById(id);
 const PAGE = 200;
@@ -24,7 +27,12 @@ const state = {
   deskKey: null,
   deskNote: null,
   showAllProblems: false,
+  geoMetric: "total",
+  geoLayers: new Set(["zones", "concentration", "departments", "complaints"]),
+  theme: "dark",
+  customCity: null,
 };
+let geoMap = null;
 
 const number = value => Number(value || 0).toLocaleString("en-US");
 const dayShort = new Intl.DateTimeFormat("en-GB", {
@@ -259,12 +267,66 @@ function isToday(iso) {
 
 function paintMap(summary) {
   const drawn = summary.byBorough.filter(entry => entry.borough !== "Unknown");
-  renderMap($("map"), drawn, {
-    selected: state.filter.borough,
-    measure: "open",
-    onPick: pickBorough,
+  const cityProfile = state.customCity || getCityProfile(state.source);
+  const asOf = summary.asOf ? Date.parse(summary.asOf) : Date.now();
+  const visibleCases = filterCases(state.cases, state.filter, {asOf});
+  const includeResolved = state.filter.status === "closed" || state.filter.status === "all";
+  const {geojson: complaintsGeoJson, exactCount, unmappedCount} = extractComplaintFeatures(
+    visibleCases, asOf, includeResolved,
+  );
+  const departmentsGeoJson = buildDepartmentFeatures(cityProfile, visibleCases, asOf);
+
+  if (!geoMap) {
+    geoMap = createGeoMap($("map"), {
+      onPickZone: pickBorough,
+      onPickComplaint: openCase,
+      onPickDepartment: deptId => {
+        state.filter.q = deptId;
+        $("search").value = deptId;
+        refresh({drill: true});
+      },
+    });
+  }
+
+  geoMap.update({
+    cityProfile,
+    summary,
+    cases: visibleCases,
+    selectedZone: state.filter.borough,
+    metric: state.geoMetric,
+    layers: state.geoLayers,
+    complaintsGeoJson,
+    departmentsGeoJson,
+    theme: state.theme,
   });
-  $("map-meta").textContent = drawn.length + " boroughs · " + number(summary.totals.open) + " open";
+
+  const crumb = $("geo-crumb");
+  if (crumb) {
+    crumb.textContent = state.filter.borough
+      ? `${cityProfile.name} / ${state.filter.borough}`
+      : cityProfile.name;
+  }
+  const back = $("geo-back");
+  if (back) back.hidden = !state.filter.borough;
+
+  const legend = $("geo-legend");
+  if (legend) {
+    const metricName = state.geoMetric === "critical"
+      ? "Critical complaints"
+      : state.geoMetric === "open"
+        ? "Open complaints"
+        : "Total complaints";
+    const precisionNote = exactCount > 0
+      ? `${number(exactCount)} exact coordinates · ${number(unmappedCount)} area-level`
+      : `${cityProfile.divisionLabel}-level precision · ${number(unmappedCount)} area-level`;
+    legend.textContent = `Ranked by ${metricName} · ${precisionNote} (Legend)`;
+  }
+
+  $("map-meta").textContent = drawn.length + " " + cityProfile.divisionPlural.toLowerCase() +
+    " · " + number(summary.totals.open) + " open";
+  if ($("geo-total-count")) {
+    $("geo-total-count").textContent = "Total complaints: " + number(summary.totals.total);
+  }
 }
 
 function queueRow(row) {
@@ -922,6 +984,64 @@ function wire() {
   });
   $("live-button").addEventListener("click", loadLive);
   $("india-button").addEventListener("click", loadIndia);
+  if ($("geo-city-form")) {
+    $("geo-city-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const query = $("geo-city-input").value.trim();
+      if (!query) {
+        state.customCity = null;
+        if (state.summary) paintMap(state.summary);
+        return;
+      }
+      try {
+        setNotice("Focusing map on " + query + "…");
+        const city = await resolveCityByQuery(query);
+        state.customCity = city;
+        setNotice("");
+        if (state.summary) paintMap(state.summary);
+      } catch (error) {
+        setNotice(error.message, true);
+      }
+    });
+  }
+  if ($("theme-toggle")) {
+    $("theme-toggle").addEventListener("click", () => {
+      state.theme = state.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = state.theme;
+      $("theme-toggle").textContent = state.theme === "dark" ? "Theme: Dark" : "Theme: Light";
+      if (state.summary) paintMap(state.summary);
+    });
+  }
+  if ($("geo-back")) {
+    $("geo-back").addEventListener("click", () => {
+      state.filter.borough = "";
+      refresh({drill: Boolean(state.drill) && !$("drill").hidden});
+    });
+  }
+  if ($("geo-metric")) {
+    $("geo-metric").addEventListener("change", event => {
+      state.geoMetric = event.target.value;
+      if (state.summary) paintMap(state.summary);
+    });
+  }
+  for (const chip of document.querySelectorAll("[data-layer]")) {
+    chip.addEventListener("click", () => {
+      const layer = chip.dataset.layer;
+      if (state.geoLayers.has(layer)) state.geoLayers.delete(layer);
+      else state.geoLayers.add(layer);
+      const active = state.geoLayers.has(layer);
+      for (const peer of document.querySelectorAll(`[data-layer="${layer}"]`)) {
+        peer.classList.toggle("is-active", active);
+        peer.setAttribute("aria-pressed", String(active));
+      }
+      if (geoMap) geoMap.setLayers(state.geoLayers);
+    });
+  }
+  if ($("geo-recenter")) {
+    $("geo-recenter").addEventListener("click", () => {
+      if (geoMap) geoMap.resetView();
+    });
+  }
   $("show-all-problems").addEventListener("click", () => {
     state.showAllProblems = !state.showAllProblems;
     if (state.summary) paintProblems(state.summary);

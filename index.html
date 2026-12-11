@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hotspot 311 — City Overview</title>
   <meta name="description" content="Where 311 service requests are piling up, by borough, problem type and age.">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
   <link rel="stylesheet" href="style.css">
+  <script defer src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
   <script type="module" src="board.js"></script>
 </head>
 <body>
@@ -38,6 +40,7 @@
         <input id="search" type="search" placeholder="Search key, problem, agency, borough" aria-label="Search requests">
       </form>
       <div class="top-actions">
+        <button id="theme-toggle" class="button button-ghost" type="button" aria-label="Toggle color theme">Theme: Dark</button>
         <button id="live-button" class="button button-solid" type="button">Live feed</button>
         <label for="upload" class="button button-ghost file-button">Open CSV
           <input id="upload" type="file" accept=".csv,text/csv">
@@ -105,11 +108,80 @@
       <div class="band">
         <section class="panel panel-map" id="map-panel" aria-labelledby="map-title">
           <header class="panel-head">
-            <h2 id="map-title">City map</h2>
-            <span class="panel-meta" id="map-meta"></span>
+            <div>
+              <h2 id="map-title">City map</h2>
+              <p class="geo-crumb" id="geo-crumb">New York City</p>
+            </div>
+            <div class="geo-head-actions">
+              <button id="geo-back" class="button button-ghost" type="button" hidden>Back to city</button>
+              <span class="panel-meta" id="map-meta"></span>
+            </div>
           </header>
-          <div class="map" id="map" role="group" aria-label="Borough map"></div>
-          <p class="panel-hint">Open cases. Darker is more. Click a borough to filter the screen.</p>
+          <div class="geo-controls" id="geo-controls">
+            <form class="geo-city-form" id="geo-city-form">
+              <input id="geo-city-input" type="search" list="geo-city-list" placeholder="Type city (e.g. New York, Pune)…" aria-label="Focus map on city">
+              <datalist id="geo-city-list">
+                <option value="New York City"></option>
+                <option value="Nagar"></option>
+              </datalist>
+              <button type="submit" class="button button-ghost geo-go">Go</button>
+            </form>
+            <label class="geo-select-wrap">Metric
+              <select id="geo-metric" aria-label="Concentration metric">
+                <option value="total" selected>Total complaints</option>
+                <option value="open">Open complaints</option>
+                <option value="critical">Critical complaints</option>
+              </select>
+            </label>
+            <div class="geo-layers" role="group" aria-label="Map layers">
+              <button type="button" class="geo-chip is-active" data-layer="zones" aria-pressed="true">Zones</button>
+              <button type="button" class="geo-chip is-active" data-layer="concentration" aria-pressed="true">Concentration</button>
+              <button type="button" class="geo-chip is-active" data-layer="departments" aria-pressed="true">Departments</button>
+              <button type="button" class="geo-chip is-active" data-layer="complaints" aria-pressed="true">Complaints</button>
+            </div>
+          </div>
+          <div class="map" id="map" role="group" aria-label="City operations map">
+            <div class="geo-float-top" role="group" aria-label="Primary map focus">
+              <button type="button" class="geo-seg is-active" data-layer="complaints" aria-pressed="true">Complaints</button>
+              <button type="button" class="geo-seg is-active" data-layer="departments" aria-pressed="true">Departments</button>
+              <button type="button" class="geo-seg is-active" data-layer="zones" aria-pressed="true">Service Zones</button>
+            </div>
+            <button id="geo-recenter" class="geo-recenter" type="button" title="Reset map view" aria-label="Reset map view">⌖</button>
+            <div class="geo-float-bottom">
+              <span class="geo-bar-title">Complaint concentration</span>
+              <div class="geo-bar-items">
+                <span><i class="dot-swatch" style="background:#EF4444"></i>High</span>
+                <span><i class="dot-swatch" style="background:#EAB308"></i>Moderate</span>
+                <span><i class="dot-swatch" style="background:#22C55E"></i>Low</span>
+                <span><i class="dot-swatch" style="background:#38BDF8"></i>Department</span>
+              </div>
+              <span class="geo-total-pill" id="geo-total-count">Total: —</span>
+            </div>
+          </div>
+          <details class="geo-legend-panel" id="geo-legend-panel">
+            <summary class="panel-hint" id="geo-legend">Concentration: Total complaints · Click for legend</summary>
+            <div class="geo-legend-body">
+              <div class="geo-legend-group">
+                <span class="geo-legend-title">Area rank (relative to city &amp; metric, not emergency status)</span>
+                <div class="geo-legend-items">
+                  <span><i class="swatch" style="background:#EF4444"></i>High</span>
+                  <span><i class="swatch" style="background:#EAB308"></i>Moderate</span>
+                  <span><i class="swatch" style="background:#22C55E"></i>Low</span>
+                  <span><i class="swatch" style="background:#71717A"></i>Zero / Unavailable</span>
+                </div>
+              </div>
+              <div class="geo-legend-group">
+                <span class="geo-legend-title">Complaint priority dots</span>
+                <div class="geo-legend-items">
+                  <span><i class="dot-swatch" style="background:#EF4444"></i>Critical</span>
+                  <span><i class="dot-swatch" style="background:#F97316"></i>High</span>
+                  <span><i class="dot-swatch" style="background:#EAB308"></i>Medium</span>
+                  <span><i class="dot-swatch" style="background:#22C55E"></i>Low</span>
+                  <span><i class="dot-swatch" style="background:#71717A"></i>Resolved</span>
+                </div>
+              </div>
+            </div>
+          </details>
         </section>
 
         <section class="panel panel-queue" id="queue-panel" aria-labelledby="queue-title">

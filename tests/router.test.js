@@ -10,7 +10,7 @@ import {PAGES, PAGE_LABELS, parseHash, hashFor} from "../router.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 test("PART B every page has an address", () => {
-  assert.deepEqual(PAGES, ["overview", "cases", "queue", "map", "reports", "submit", "about"]);
+  assert.deepEqual(PAGES, ["overview", "cases", "queue", "map", "reports", "submit", "supervisor", "about"]);
   for (const page of PAGES) assert.ok(PAGE_LABELS[page]);
   assert.equal(parseHash("#/queue").page, "queue");
   assert.equal(parseHash("#/about").page, "about");

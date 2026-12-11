@@ -45,7 +45,7 @@ export function cleanFilter(filter = {}) {
     status: filter.status === "open" || filter.status === "closed" ? filter.status : "all",
     q: String(filter.q || "").trim(),
     age,
-    owner: filter.owner === "none" ? "none" : "",
+    owner: filter.owner || "",
     due: filter.due === "past" ? "past" : "",
     closedDay: /^\d{4}-\d{2}-\d{2}$/.test(filter.closedDay || "") ? filter.closedDay : "",
     priority: ["High", "Medium", "Low"].includes(filter.priority) ? filter.priority : "",
@@ -326,4 +326,38 @@ export function describeFilter(filter = {}, total = 0) {
   if (active.due === "past") parts.push("past due");
   if (active.closedDay) parts.push("closed " + active.closedDay);
   return parts.join(" · ") + " · " + Number(total || 0).toLocaleString("en-US") + " rows";
+}
+
+/** Owner roll-up for the supervisor view. */
+export function ownerRows(cases, queue = [], asOf = null) {
+  const reference = asOf === null ? (cases.length ? Math.max(...cases.map(item => item.opened || 0)) : null) : asOf;
+  const ownerByKey = new Map(queue.map(row => [row.key, (row.owner || "").trim()]));
+  const groups = new Map();
+  for (const item of cases) {
+    if (!isOpen(item)) continue;
+    const owner = ownerByKey.get(item.key) || "No owner";
+    const name = owner === "" ? "No owner" : owner;
+    if (!groups.has(name)) groups.set(name, []);
+    groups.get(name).push(item);
+  }
+  const rows = [...groups.entries()].map(([owner, items]) => {
+    const pastDue = items.filter(item => {
+      const row = queue.find(entry => entry.key === item.key);
+      return row ? Boolean(row.pastDue) : false;
+    }).length;
+    const ages = items.map(item => (reference && item.opened ? (reference - item.opened) / 86400000 : 0));
+    const medianAge = ages.length ? median(ages) : 0;
+    const oldest = items.reduce((min, item) => {
+      if (!item.opened) return min;
+      return min === null || item.opened < min ? item.opened : min;
+    }, null);
+    const oldestDays = oldest && reference ? Math.max(0, Math.round((reference - oldest) / 86400000)) : 0;
+    return {owner, open: items.length, pastDue, medianAge, oldestDays};
+  });
+  rows.sort((left, right) => {
+    if (left.owner === "No owner" && right.owner !== "No owner") return -1;
+    if (right.owner === "No owner" && left.owner !== "No owner") return 1;
+    return right.pastDue - left.pastDue || right.open - left.open;
+  });
+  return rows;
 }

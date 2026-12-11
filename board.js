@@ -1,7 +1,7 @@
 // The page controller. Plain browser JavaScript, no build step.
 import {readRequests} from "./csv.js";
-import {normalizeCase, formatDay, formatDateTime, isOpen} from "./normalize.js";
-import {answerFor, buildSummary, cleanFilter, filterCases} from "./summary.js";
+import {normalizeCase, formatDay, formatDateTime, isOpen, median} from "./normalize.js";
+import {answerFor, buildSummary, cleanFilter, filterCases, ownerRows} from "./summary.js";
 import {
   formatCount, prettyName, renderAgeBands, renderBoroughs, renderMap, renderProblems,
 } from "./visuals.js";
@@ -122,6 +122,7 @@ function paintPageBlocks() {
   paintCases(summary);
   paintQueuePage(summary);
   paintMapNumbers(summary);
+  paintSupervisor();
 }
 
 function triageMap(summary = state.summary) {
@@ -132,7 +133,11 @@ function triageMap(summary = state.summary) {
 function paintCases(summary) {
   const body = $("cases-body");
   if (!body) return;
-  const rows = filterCases(state.cases, state.filter);
+  let rows = filterCases(state.cases, state.filter);
+  if (state.filter.owner && state.filter.owner !== "none") {
+    const keys = new Set(state.queue.filter(row => (row.owner || "").trim() === state.filter.owner).map(row => row.key));
+    rows = rows.filter(item => keys.has(item.key));
+  }
   const triage = triageMap(summary);
   const rank = item => ({High: 3, Medium: 2, Low: 1}[triage.get(item.key)?.priority] || 0);
   if (state.caseSort === "priority") {
@@ -197,6 +202,105 @@ function paintMapNumbers(summary) {
     list.append(item);
   }
   $("map-numbers-meta").textContent = wards.length + " wards · " + number(summary.totals.open) + " open";
+}
+
+function paintSupervisor() {
+  const body = $("supervisor-body");
+  const line = $("supervisor-line");
+  const chart = $("supervisor-chart");
+  if (!body) return;
+
+  const openCases = state.cases.filter(isOpen);
+  const asOf = state.summary && state.summary.asOf ? Date.parse(state.summary.asOf) : null;
+  const rows = ownerRows(state.cases, state.queue, asOf);
+
+  body.replaceChildren();
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    const ownerCell = document.createElement("td");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "link-button";
+    button.textContent = row.owner;
+    button.addEventListener("click", () => {
+      state.filter = cleanFilter({...state.filter, status: "open", owner: row.owner === "No owner" ? "none" : row.owner});
+      state.page = "cases";
+      location.hash = hashFor("cases", state.filter);
+      applyRoute();
+    });
+    ownerCell.append(button);
+    const openCell = document.createElement("td");
+    openCell.textContent = number(row.open);
+    const pastCell = document.createElement("td");
+    pastCell.textContent = number(row.pastDue);
+    if (row.pastDue) pastCell.className = "past-flag";
+    const medianCell = document.createElement("td");
+    medianCell.textContent = row.medianAge.toFixed(1) + " d";
+    const oldestCell = document.createElement("td");
+    oldestCell.textContent = row.oldestDays + " d";
+    tr.append(ownerCell, openCell, pastCell, medianCell, oldestCell);
+    body.append(tr);
+  }
+  if (!rows.length) {
+    const tr = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 5;
+    cell.className = "no-data";
+    cell.textContent = "No open cases in this view.";
+    tr.append(cell);
+    body.append(tr);
+  }
+
+  const totalOpen = openCases.length;
+  const behind = rows.filter(row => row.pastDue > 0).length;
+  const totalPast = rows.reduce((sum, row) => sum + row.pastDue, 0);
+  const oldestDays = rows.reduce((max, row) => Math.max(max, row.oldestDays), 0);
+  if ($("supervisor-meta")) $("supervisor-meta").textContent = rows.length + " owners · " + number(totalOpen) + " open";
+  if (line) line.textContent = behind + " owner" + (behind === 1 ? "" : "s") + " are behind, " + number(totalPast) + " cases past due, oldest " + oldestDays + " days.";
+  if ($("supervisor-chart-meta")) $("supervisor-chart-meta").textContent = rows.length + " owners";
+
+  if (chart) {
+    const NS = "http://www.w3.org/2000/svg";
+    const width = 420, height = 190, left = 8, right = 8, top = 28, floor = 140, gap = 12;
+    const max = Math.max(1, ...rows.map(row => row.open));
+    const slot = (width - left - right - gap * (rows.length - 1)) / Math.max(1, rows.length);
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
+    svg.setAttribute("role", "group");
+    svg.setAttribute("aria-label", "Open cases per owner");
+    rows.forEach((row, index) => {
+      const x = left + index * (slot + gap);
+      const barHeight = Math.max(2, (floor - top) * row.open / max);
+      const rect = document.createElementNS(NS, "rect");
+      rect.setAttribute("x", x);
+      rect.setAttribute("y", floor - barHeight);
+      rect.setAttribute("width", slot);
+      rect.setAttribute("height", barHeight);
+      rect.setAttribute("rx", "3");
+      rect.setAttribute("class", "age-bar");
+      svg.appendChild(rect);
+      const t1 = document.createElementNS(NS, "text");
+      t1.setAttribute("x", x);
+      t1.setAttribute("y", floor + 20);
+      t1.setAttribute("class", "age-axis");
+      t1.textContent = row.owner.length > 10 ? row.owner.slice(0, 9) + "…" : row.owner;
+      svg.appendChild(t1);
+      const t2 = document.createElementNS(NS, "text");
+      t2.setAttribute("x", x);
+      t2.setAttribute("y", floor + 38);
+      t2.setAttribute("class", "age-count");
+      t2.textContent = row.open + " open";
+      svg.appendChild(t2);
+    });
+    const rule = document.createElementNS(NS, "line");
+    rule.setAttribute("x1", left);
+    rule.setAttribute("x2", width - right);
+    rule.setAttribute("y1", floor);
+    rule.setAttribute("y2", floor);
+    rule.setAttribute("class", "age-rule");
+    svg.appendChild(rule);
+    chart.replaceChildren(svg);
+  }
 }
 
 let toastTimer = null;
@@ -405,6 +509,7 @@ function render() {
   paintCases(summary);
   paintQueuePage(summary);
   paintMapNumbers(summary);
+  paintSupervisor();
   document.querySelector("main")?.classList.remove("is-loading");
 }
 

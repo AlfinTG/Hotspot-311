@@ -1036,7 +1036,7 @@ svg { display: block; }
   }
   .crumb { width: 100%; }
   .search { max-width: none; flex: 1 1 100%; order: 3; }
-  .top-actions { margin-left: 0; }
+  .top-actions { margin-left: 0; flex-wrap: wrap; width: 100%; }
   .kpis { grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
   .kpi { padding: 11px 12px; }
   .kpi-value { font-size: 28px; }

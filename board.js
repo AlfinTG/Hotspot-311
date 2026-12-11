@@ -10,7 +10,7 @@ import {readIndia} from "./india.js";
 import {getCityProfile, resolveCityByQuery} from "./map/cities.js";
 import {createGeoMap} from "./map/geospatial.js";
 import {buildDepartmentFeatures} from "./map/intelligence.js";
-import {repeatGroups, triageCases} from "./triage.js";
+import {repeatGroups, triageCases, explainCase} from "./triage.js";
 import {buildBrief} from "./brief.js";
 import {englishFor} from "./i18n.js";
 import {ASK_EXAMPLES, answerQuestion} from "./ask.js";
@@ -1100,6 +1100,35 @@ function paintReadOnly(key) {
   offline.textContent = "Read-only. Connect the database to change the owner, add a note or close the case.";
   main.append(offline);
 
+  const explainBtnRo = document.createElement("button");
+  explainBtnRo.type = "button";
+  explainBtnRo.className = "button button-ghost explain-toggle";
+  explainBtnRo.textContent = "Explain this case";
+  const explainBoxRo = document.createElement("div");
+  explainBoxRo.className = "case-explain";
+  explainBoxRo.hidden = true;
+  explainBtnRo.addEventListener("click", () => {
+    if (explainBoxRo.hidden) {
+      const lines = explainCase(item, entry, { owner: null, due: entry ? entry.due : null });
+      explainBoxRo.replaceChildren();
+      for (const line of lines) {
+        const p = document.createElement("p");
+        p.className = "explain-line";
+        const mark = document.createElement("span");
+        mark.className = "explain-mark";
+        mark.textContent = "\u2022";
+        p.append(mark, document.createTextNode(" " + line));
+        explainBoxRo.append(p);
+      }
+      explainBoxRo.hidden = false;
+      explainBtnRo.textContent = "Hide explanation";
+    } else {
+      explainBoxRo.hidden = true;
+      explainBtnRo.textContent = "Explain this case";
+    }
+  });
+  main.append(explainBtnRo, explainBoxRo);
+
   if (peers.length) {
     const section = document.createElement("section");
     section.className = "desk-section";
@@ -1219,6 +1248,35 @@ function paintDesk(payload) {
   main.className = "desk-main";
 
   if (state.deskNote) main.append(deskMessage(state.deskNote.text, state.deskNote.good));
+
+  const explainBtn = document.createElement("button");
+  explainBtn.type = "button";
+  explainBtn.className = "button button-ghost explain-toggle";
+  explainBtn.textContent = "Explain this case";
+  const explainBox = document.createElement("div");
+  explainBox.className = "case-explain";
+  explainBox.hidden = true;
+  explainBtn.addEventListener("click", () => {
+    if (explainBox.hidden) {
+      const lines = explainCase(item, entry, { owner: latestWork?.owner || null, due: latestWork?.due || entry?.due || null });
+      explainBox.replaceChildren();
+      for (const line of lines) {
+        const p = document.createElement("p");
+        p.className = "explain-line";
+        const mark = document.createElement("span");
+        mark.className = "explain-mark";
+        mark.textContent = "\u2022";
+        p.append(mark, document.createTextNode(" " + line));
+        explainBox.append(p);
+      }
+      explainBox.hidden = false;
+      explainBtn.textContent = "Hide explanation";
+    } else {
+      explainBox.hidden = true;
+      explainBtn.textContent = "Explain this case";
+    }
+  });
+  main.append(explainBtn, explainBox);
 
   const workSection = document.createElement("section");
   workSection.className = "desk-section";

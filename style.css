@@ -659,13 +659,13 @@ svg { display: block; }
 .history-list { display: grid; gap: 6px; }
 .history-row {
   display: grid;
-  grid-template-columns: 120px minmax(0, 1fr);
+  grid-template-columns: 152px minmax(0, 1fr);
   gap: 10px;
   font-size: 12px;
   padding-bottom: 6px;
   border-bottom: 1px solid var(--line-soft);
 }
-.history-row time { color: var(--faint); font-variant-numeric: tabular-nums; font-size: 11px; }
+.history-row time { color: var(--faint); font-variant-numeric: tabular-nums; font-size: 11px; white-space: nowrap; }
 .history-action { font-weight: 600; }
 .desk-empty { color: var(--muted); font-size: 12.5px; max-width: 70ch; }
 

@@ -5,7 +5,8 @@ because this machine has no GitHub login, so the branch is local only.
 
 ## What is waiting
 
-6 commits from turn 1, then the Arijit merge and the design work. Run
+11 commits wait on the local `alfin` branch: the six from turn 1, the Arijit
+merge, the push notes, the dark screen, and the README. Run
 `git log --oneline origin/alfin..alfin` to see the exact count and messages.
 
 ## Publish it

@@ -1,8 +1,8 @@
 # Hotspot 311
 
-A dashboard for a city operations team. It shows where 311 service requests are
-piling up, by borough and by problem type. The team can open the real rows behind
-any number, take a case, add proof of the work, and close it.
+A dark city operations screen for a 311 service-request desk. It shows where
+requests are piling up, by borough, problem type and age. A clerk can open the
+real rows behind any number, take a case, add proof of the work, and close it.
 
 Plain HTML, CSS and JavaScript on the page. No framework, no build step.
 Node with `express` and `pg` on the server. The page reads `data/requests.csv`
@@ -16,25 +16,30 @@ npm start
 ```
 
 Open http://localhost:3000. The page opens on the sample file at once.
-Set `DATABASE_URL` to read counts from Postgres instead.
+Set `DATABASE_URL` to read counts, the queue and the desk from Postgres.
 
-No server at all: serve the folder with any static file server.
-For example `python -m http.server 8000`. The page then works from the CSV.
+No server at all: serve the folder with any static file server, for example
+`python -m http.server 8000`. The page then works from the CSV.
 
-## Screens
+## The screen
 
-| Part | What it does |
-| --- | --- |
-| P1 | Answer line at the top, computed from the current data and filter. |
-| P2 | Ranked borough list: open count, share of rows, largest problem. |
-| P3 | Ranked problem list: top ten, then show all. |
-| P4 | Borough map, darker for more. Click a shape to filter. |
-| P5 | Drill down: the real rows behind any number. The count always matches. |
-| P6 | Live feed button. 15 second limit. The sample stays on screen on failure. |
-| P7 | Every chart shows its row count. Borough counts add up to the row count. |
+- **Five cards, one row.** Open cases, past due, no owner, closed on the last
+  day in the file, and median age of open cases. All are computed. Past due and
+  no owner need the database; they show a dash and "Desk offline" without it.
+  The file has no air-quality, traffic or energy data, so the screen does not
+  show those.
+- **Map beside the work queue.** Borough shapes in one green ramp, five steps,
+  darkest is most open. Click a shape to filter. The queue puts past due first,
+  then cases with no owner, then the oldest. Past due rows get a red left edge,
+  and nothing else on the screen is red.
+- **Three quiet charts.** Open cases by borough, by problem type (top ten, then
+  show all), and by age band (0–2, 3–7, 8–30, over 30 days). All are clickable.
+- **One search** in the top bar reads the case key, problem, agency and borough.
+- The reference day for "closed" and "age" is the newest row in the file, shown
+  on the screen. The sample ends on 30 August 2026. No date is invented.
 
-Every chart panel shows its row count. Every count, ranking row, map shape and
-day bar opens the rows behind it. The answer line is computed on every change.
+Every number opens its rows. Every panel shows its row count. The answer line
+under the cards is computed on every filter change.
 
 ## Set the database
 
@@ -64,7 +69,7 @@ The desk writes records:
 
 The server never changes the imported `cases` rows. Closing a work item records
 the work; the source row stays as the city sent it. Run the seed again to bring in
-a new extract.
+a new extract. A due date before the reference day counts as past due.
 
 ## Endpoints
 
@@ -72,17 +77,19 @@ a new extract.
 | --- | --- | --- |
 | GET | `/api/health` | Server is up; `db` says whether the database answers. |
 | POST | `/api/seed` | Load `data/requests.csv` with upsert on the key. |
-| GET | `/api/summary` | Counts by borough, problem and day, plus open/closed and median close. |
+| GET | `/api/summary` | Counts, five-card figures, age bands, days, open and closed. |
 | GET | `/api/cases` | Filtered rows, paged. `limit`, `offset`, `sort`. |
 | GET | `/api/cases/:key` | One case with its work items, proofs and history. |
+| GET | `/api/queue` | Up to 20 open cases for the work queue, past due first. |
 | POST | `/api/work-items` | Take a case: `case_key`, `owner`, `due`, `opened_by`. |
 | PATCH | `/api/work-items/:id` | Change owner, state or due date. |
 | POST | `/api/work-items/:id/proof` | Add a proof note. |
 | POST | `/api/work-items/:id/close` | Close the work item. 400 without a proof. |
 | GET | `/api/history?case=KEY` | History for one case, newest first. |
 
-Filters on `/api/summary` and `/api/cases`: `borough`, `problem`,
-`status` (`open` or `closed`), `day` (`YYYY-MM-DD`).
+Filters on `/api/summary`, `/api/cases` and `/api/queue`: `borough`, `problem`,
+`status` (`open` or `closed`), `q` (search), `age` (`0-2`, `3-7`, `8-30`,
+`30+`), `owner` (`none`), `due` (`past`), `closedDay` (`YYYY-MM-DD`).
 
 ## Deploy on a free host
 
@@ -93,7 +100,7 @@ The app is one Node service. Steps for Render (Railway and Fly work the same way
 2. In Render: **New → Web Service**, pick this repository, branch `main`.
 3. Build command: `npm install`. Start command: `npm start`.
 4. Environment variable: `DATABASE_URL` = the string from step 1.
-   Do not commit it. The service sets `PORT` itself; the app reads `process.env.PORT`.
+   Do not commit it. The service sets `PORT`; the app reads `process.env.PORT`.
 5. Deploy, then open `https://<your-app>/api/health`. It must say `"db": true`.
 6. Seed once, from the Render shell: `npm run seed`.
    Or run `curl -X POST https://<your-app>/api/seed`.
@@ -107,23 +114,27 @@ Without `DATABASE_URL` the same deploy still works: the page reads the bundled C
 npm test
 ```
 
-- `tests/screens.test.js` — one check for each screen P1 to P7, and the six
-  known number bugs.
+50 tests, all passing:
+
+- `tests/screens.test.js` — each screen P1 to P7, the five cards, and the known
+  number bugs.
+- `tests/p0.test.mjs`, `tests/p1-charts.test.mjs`, `tests/p1-csv-ui.test.mjs` —
+  Arijit's date, closure, chart and CSV tests.
 - `tests/api.test.js` — each endpoint with no database, and the served page.
-- `tests/db.test.js` — a real Postgres for the seed, SQL counts, cases and the
-  full desk flow. It starts an embedded Postgres from `embedded-postgres`
-  (a dev dependency). No cloud account is needed.
+- `tests/db.test.js` — a real Postgres for the seed, SQL counts, the five cards,
+  the queue, cases and the full desk flow. It starts an embedded Postgres from
+  `embedded-postgres` (a dev dependency). No cloud account is needed.
 
 ## Data limits
 
 - The sample holds 8,000 rows: the first 2,000 requests from 4, 12, 21 and
   30 August 2026. It is an early slice of each day, not a full day.
 - Sample dates are US style (`08/04/2026 12:00:14 AM`). The live feed sends ISO.
-  Both are read as month first.
-- A row with no close date is open. It is not zero hours. The mean and median
-  close time use closed rows only.
-- `UNSPECIFIED` becomes `Unknown`. It shows last in the list and is not drawn on
-  the map, so the map does not claim a borough that is not there.
+  Both are read month first.
+- A row with no close date is open. It is not zero hours. Mean and median close
+  time use closed rows only.
+- `UNSPECIFIED` becomes `Unknown`. It is left off the map and the ranked list, so
+  the screen does not claim a borough that is not there.
 - The sample has no coordinates. The map uses fixed borough shapes as a guide,
   not street geography. No pins are drawn.
 - The live feed has no key and allows cross-origin reads. It is asked for the
@@ -134,8 +145,8 @@ npm test
 
 - There is no sign-in and no role check. The two roles (Desk Officer and
   Supervisor) are not built.
-- The age view, the week-by-week repeat view and the supervisor view are not built.
+- The week-by-week repeat view is not built. The sample has only four days, so it
+  would show almost nothing.
 - The live feed is not saved to Postgres.
-- The three teammate files `counts.js`, `csv.js` and `charts.js` are unchanged.
-  The page uses `normalize.js`, `summary.js` and `visuals.js` for correct numbers.
-  The exact changes those files still need are listed in the build note.
+- A case can have more than one work item. The desk shows all of them; the queue
+  shows the latest.

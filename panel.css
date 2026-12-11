@@ -11,6 +11,7 @@
   margin-bottom: 10px;
   border-color: var(--accent-line);
 }
+.empty-state[hidden] { display: none; }
 .empty-state h2 { font-size: 14px; margin-bottom: 4px; }
 .empty-state .button { margin-top: 10px; }
 

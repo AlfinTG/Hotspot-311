@@ -787,7 +787,7 @@ function paintReadOnly(key) {
     ["Created", formatDateTime(item.opened)],
     ["Age", entry ? Math.round(entry.ageDays) + " days" : "—"],
     ["Status", item.status],
-    ["Priority", entry ? entry.priority + " — " + entry.reason : "—"],
+    ["Priority", entry ? entry.reason : "—"],
     ["Repeat count", entry ? String(entry.repeat) : "—"],
     ["Owner", "Unassigned"],
     ["Due", entry ? new Date(entry.due).toISOString().slice(0, 10) : "—"],
@@ -890,7 +890,7 @@ function paintDesk(payload) {
   }
   const extraFacts = [
     ["Age", entry ? Math.round(entry.ageDays) + " days" : "—"],
-    ["Priority", entry ? entry.priority + " — " + entry.reason : "—"],
+    ["Priority", entry ? entry.reason : "—"],
     ["Repeat count", entry ? String(entry.repeat) : "—"],
     ["Owner", latestWork?.owner || "Unassigned"],
     ["Due", latestWork?.due ? String(latestWork.due).slice(0, 10) : "—"],

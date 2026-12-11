@@ -559,7 +559,7 @@ function queueRow(row) {
     const tag = document.createElement("span");
     tag.className = "priority priority-" + triage.priority.toLowerCase();
     tag.textContent = triage.priority;
-    tag.title = "Score " + triage.score + " of 14";
+    tag.title = "Priority " + triage.score + " of 14";
     priorityCell.append(tag);
   } else {
     priorityCell.className = "queue-missing";
@@ -1383,6 +1383,7 @@ function workCard(work) {
     close.type = "button";
     close.className = "button button-solid";
     close.textContent = "Close this case";
+    close.title = "Closing needs a proof note (a photo or what you did).";
     close.addEventListener("click", async () => {
       close.disabled = true;
       try {
@@ -1444,7 +1445,7 @@ function updateSyncBadge(status) {
   if (status.lastUpdatedAt) {
     el.textContent = "Last updated at " + formatSyncTime(status.lastUpdatedAt);
   } else if (status.lastError) {
-    el.textContent = "Sync unavailable";
+    el.textContent = "Update unavailable";
   }
 }
 
@@ -1471,7 +1472,7 @@ async function runSync(manual = false) {
       }
     }
     if (manual) {
-      setNotice(data.added ? `Synced ${data.added} new records.` : "Feed checked; up to date.");
+      setNotice(data.added ? `Added ${data.added} new records.` : "Feed checked; up to date.");
     }
   } catch {
     if (manual) setNotice("Could not reach live city feed. Existing data preserved.", true);

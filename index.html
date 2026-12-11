@@ -4,7 +4,18 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Hotspot 311 — City Overview</title>
-  <meta name="description" content="Where 311 service requests are piling up, by borough, problem type and age.">
+  <meta name="description" content="Hotspot 311 is a city 311 operations screen: open cases, past due work, repeat complaints and a shift brief, with a small records desk.">
+  <meta name="theme-color" content="#0e1116">
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <script>
+    // Read the saved theme before the first paint. No flash of the wrong theme.
+    try {
+      document.documentElement.dataset.theme =
+        localStorage.getItem("hotspot-theme") === "light" ? "light" : "dark";
+    } catch (error) {
+      document.documentElement.dataset.theme = "dark";
+    }
+  </script>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="panel.css">
   <script type="module" src="board.js"></script>

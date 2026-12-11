@@ -741,6 +741,7 @@ svg { display: block; }
   .crumb { font-size: 12px; }
   .top-actions .button { flex: 1; }
   .queue-table th:nth-child(3), .queue-table td:nth-child(3),
-  .queue-table th:nth-child(4), .queue-table td:nth-child(4) { display: none; }
+  .queue-table th:nth-child(4), .queue-table td:nth-child(4),
+  .queue-table th:last-child, .queue-table td:last-child { display: none; }
   .case-table th:nth-child(3), .case-table td:nth-child(3) { display: none; }
 }

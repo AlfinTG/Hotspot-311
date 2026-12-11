@@ -3,66 +3,178 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>City 311 Dashboard</title>
+  <title>Hotspot 311 — city service requests</title>
+  <meta name="description" content="Where 311 service requests are piling up, by borough and problem type.">
   <link rel="stylesheet" href="style.css">
   <script type="module" src="board.js"></script>
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to the dashboard</a>
+
   <header class="masthead">
-    <div class="wrap header-row">
-      <div>
-        <h1>City 311 Dashboard</h1>
-        <p id="source-name">NYC service requests</p>
+    <div class="wrap masthead-row">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <div>
+          <h1>Hotspot 311</h1>
+          <p class="brand-sub">Where service requests are piling up</p>
+        </div>
       </div>
-      <label for="upload" class="file-button">
-        Open CSV
-        <input id="upload" type="file" accept=".csv,text/csv">
-      </label>
+      <div class="masthead-tools">
+        <p class="source-line" id="source-name">Sample file · 8,000 requests</p>
+        <button id="live-button" class="button" type="button">Load live feed</button>
+        <label for="upload" class="button file-button">
+          Open CSV
+          <input id="upload" type="file" accept=".csv,text/csv">
+        </label>
+      </div>
     </div>
   </header>
-  <main class="wrap">
-    <form id="filters" aria-label="Request filters">
-      <label>Borough<select id="borough"></select></label>
-      <label>Problem<select id="problem"></select></label>
-      <button type="reset">Clear filters</button>
-    </form>
-    <p id="status" role="status">Loading the request sample…</p>
-    <section class="totals" aria-label="Request figures">
-      <article><span>Matching requests</span><strong id="count">—</strong></article>
-      <article><span>Average time to close</span><strong id="elapsed">—</strong></article>
+
+  <main id="main" class="wrap">
+    <section class="answer" aria-labelledby="answer">
+      <p class="eyebrow" id="answer-eyebrow">Reading the sample file…</p>
+      <h2 class="answer-lead" id="answer">Reading the sample file…</h2>
+      <p class="answer-detail" id="answer-detail"></p>
     </section>
-    <div class="charts">
-      <section class="panel">
-        <h2>Requests by borough</h2>
-        <div id="borough-chart"></div>
+
+    <p class="notice" id="notice" role="status" aria-live="polite"></p>
+
+    <div class="filters" role="group" aria-label="Filters">
+      <label class="field">Borough
+        <select id="filter-borough">
+          <option value="">All boroughs</option>
+        </select>
+      </label>
+      <label class="field">Problem type
+        <select id="filter-problem">
+          <option value="">All problems</option>
+        </select>
+      </label>
+      <label class="field">Status
+        <select id="filter-status">
+          <option value="all">Open and closed</option>
+          <option value="open">Open only</option>
+          <option value="closed">Closed only</option>
+        </select>
+      </label>
+      <button id="clear-filters" class="button" type="button">Clear filters</button>
+      <span class="day-chip" id="day-chip" hidden>
+        <span id="day-chip-label"></span>
+        <button id="clear-day" class="chip-close" type="button" aria-label="Clear the day filter">×</button>
+      </span>
+    </div>
+
+    <section class="figures" aria-label="Totals for the current view">
+      <button class="figure" type="button" data-figure="all" id="figure-total">
+        <span class="figure-label">Rows in view</span>
+        <strong class="figure-value" id="value-total">—</strong>
+        <span class="figure-hint">Show these rows</span>
+      </button>
+      <button class="figure" type="button" data-figure="open" id="figure-open">
+        <span class="figure-label">Still open</span>
+        <strong class="figure-value" id="value-open">—</strong>
+        <span class="figure-hint">Show these rows</span>
+      </button>
+      <button class="figure" type="button" data-figure="closed" id="figure-closed">
+        <span class="figure-label">Closed</span>
+        <strong class="figure-value" id="value-closed">—</strong>
+        <span class="figure-hint">Show these rows</span>
+      </button>
+      <button class="figure" type="button" data-figure="closed" id="figure-median">
+        <span class="figure-label">Median time to close</span>
+        <strong class="figure-value" id="value-median">—</strong>
+        <span class="figure-hint" id="median-hint">Based on closed rows</span>
+      </button>
+    </section>
+
+    <div class="board">
+      <section class="panel panel-boroughs" aria-labelledby="borough-title">
+        <header class="panel-head">
+          <h3 id="borough-title">Boroughs</h3>
+          <span class="panel-meta" id="borough-meta"></span>
+        </header>
+        <p class="panel-hint">Ranked by open requests. The share is of open rows. Click a borough to filter and see its rows.</p>
+        <ol class="rank-list" id="borough-list"></ol>
       </section>
-      <section class="panel">
-        <h2>Requests by day</h2>
-        <div id="day-chart"></div>
+
+      <section class="panel panel-map" aria-labelledby="map-title">
+        <header class="panel-head">
+          <h3 id="map-title">Map by borough</h3>
+          <span class="panel-meta" id="map-meta"></span>
+        </header>
+        <div class="map" id="map" role="group" aria-label="Borough map"></div>
+        <p class="panel-hint">Darker means more requests. A shape is a guide, not street geography.</p>
+      </section>
+
+      <section class="panel panel-problems" aria-labelledby="problem-title">
+        <header class="panel-head">
+          <h3 id="problem-title">Problem types</h3>
+          <span class="panel-meta" id="problem-meta"></span>
+        </header>
+        <p class="panel-hint">The ten largest open groups. The share is of open rows. Click one to filter and see its rows.</p>
+        <ol class="rank-list" id="problem-list"></ol>
+        <button id="show-all-problems" class="link-button" type="button">Show all problem types</button>
       </section>
     </div>
-    <section class="panel request-panel">
-      <div class="table-heading">
-        <h2>Request log</h2>
-        <span id="page-label"></span>
-      </div>
-      <div class="table-scroll" tabindex="0" aria-label="Request log table">
-        <table>
-          <thead><tr>
-            <th scope="col">Request</th><th scope="col" aria-sort="descending"><button type="button" data-sort="createdStamp">Created</button></th>
-            <th scope="col">Problem</th><th scope="col">Borough</th>
-            <th scope="col">Agency</th><th scope="col"><button type="button" data-sort="status">Status</button></th>
-            <th scope="col"><button type="button" data-sort="elapsed">Close time</button></th>
-          </tr></thead>
-          <tbody id="requests"></tbody>
+
+    <section class="panel panel-days" aria-labelledby="day-title">
+      <header class="panel-head">
+        <div>
+          <h3 id="day-title">Requests by day</h3>
+          <p class="panel-hint">One bar for each day that has rows. Gaps are days with no requests in the file.</p>
+        </div>
+        <span class="panel-meta" id="day-meta"></span>
+      </header>
+      <div class="day-chart" id="day-chart"></div>
+    </section>
+
+    <section class="panel drill" id="drill" hidden aria-labelledby="drill-title">
+      <header class="panel-head">
+        <div>
+          <h3 id="drill-title">The rows behind this number</h3>
+          <p class="panel-hint" id="drill-sub">Click a key to open that case at the desk.</p>
+        </div>
+        <div class="drill-actions">
+          <span class="panel-meta" id="drill-meta"></span>
+          <button id="drill-close" class="button" type="button">Close list</button>
+        </div>
+      </header>
+      <div class="table-scroll">
+        <table class="case-table">
+          <thead>
+            <tr>
+              <th scope="col">Key</th>
+              <th scope="col">Problem</th>
+              <th scope="col">Borough</th>
+              <th scope="col">Opened</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody id="drill-body"></tbody>
         </table>
       </div>
-      <nav class="pager" aria-label="Request pages">
-        <button id="prev" type="button">Previous</button>
-        <button id="next" type="button">Next</button>
-      </nav>
+      <div class="drill-foot">
+        <button id="drill-more" class="button" type="button" hidden>Show more rows</button>
+      </div>
     </section>
-    <footer><a href="DATA_SOURCE.md">Data source</a></footer>
+
+    <section class="panel desk" id="desk" hidden aria-labelledby="desk-title">
+      <header class="panel-head">
+        <div>
+          <h3 id="desk-title">The desk</h3>
+          <p class="panel-hint">Take the case, write what you did, then close it.</p>
+        </div>
+        <span class="panel-meta" id="desk-meta"></span>
+      </header>
+      <div class="desk-body" id="desk-body"></div>
+    </section>
   </main>
+
+  <footer class="wrap page-foot">
+    <p>Sample: 8,000 requests from NYC Open Data, 4 to 30 August 2026.
+      <a href="DATA_SOURCE.md">Data source and limits</a>.</p>
+    <p>Built for the morning operations meeting. Built with plain HTML, CSS and JavaScript.</p>
+  </footer>
 </body>
 </html>

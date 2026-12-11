@@ -107,6 +107,13 @@ function setCases(cases, source, label) {
   $("crumb-view").textContent = source === "live" ? "Live feed" : "City Overview";
   $("dataset-note").hidden = source !== "india";
   $("india-button").textContent = source === "india" ? "Back to New York" : "Load Indian sample";
+  $("foot-source").textContent = source === "india"
+    ? "Sample: 400 requests for the fictional city of Nagar. Not real city data."
+    : source === "live"
+      ? "Live: the newest 5,000 requests from NYC Open Data."
+      : source === "upload"
+        ? "Your file: " + label + "."
+        : "Sample: 8,000 requests from NYC Open Data, 4 to 30 August 2026.";
   hideDrill();
   $("desk").hidden = true;
   fillSelects();

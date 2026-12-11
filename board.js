@@ -1024,9 +1024,6 @@ async function api(path, method, body) {
 async function openCase(key) {
   state.deskKey = key;
   state.deskNote = null;
-  if (typeof window !== "undefined" && window.location) {
-    window.location.hash = "#/complaints/" + encodeURIComponent(key);
-  }
   $("desk").hidden = false;
   $("panel-scrim").hidden = false;
   $("desk-sub").textContent = state.server ? "Live record with history." : "Read-only from the loaded file.";
@@ -2126,6 +2123,9 @@ function wire() {
   $("empty-clear").addEventListener("click", clearFilters);
   $("desk-close").addEventListener("click", closePanel);
   $("panel-scrim").addEventListener("click", closePanel);
+  window.addEventListener("keydown", event => {
+    if (event.key === "Escape" && !$("desk").hidden) closePanel();
+  });
   $("theme-toggle").addEventListener("click", () => {
     applyTheme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
   });

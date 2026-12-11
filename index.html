@@ -470,41 +470,77 @@
       </section>
 
       <section class="view" id="view-about" hidden>
-        <header class="view-head">
-          <h1>About Hotspot 311</h1>
-          <p class="panel-hint">A city 311 operations screen for the people who clear the work.</p>
-        </header>
-        <div class="about-grid">
-          <section class="panel about-block">
-            <h2>What this is</h2>
-            <p>Hotspot 311 shows where city service requests pile up. It opens on the five numbers that matter, then lets an officer filter, sort, open a case and close it with proof.</p>
+        <div class="about-shell">
+          <header class="about-hero">
+            <p class="about-eyebrow">About Hotspot 311</p>
+            <h1 class="about-headline">Better cities. Better decisions.</h1>
+            <p class="about-lead">Helping municipal teams identify, prioritize and resolve civic issues through data-driven intelligence.</p>
+          </header>
+
+          <section class="about-section" aria-labelledby="about-what-title">
+            <h2 id="about-what-title" class="about-section-title">What we do</h2>
+            <div class="about-features">
+              <article class="panel about-card">
+                <span class="about-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+                </span>
+                <h3>Identify</h3>
+                <p>Understand where complaints are concentrated.</p>
+              </article>
+              <article class="panel about-card">
+                <span class="about-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><line x1="4" x2="4" y1="22" y2="15"/></svg>
+                </span>
+                <h3>Prioritize</h3>
+                <p>Identify cases that need immediate attention.</p>
+              </article>
+              <article class="panel about-card">
+                <span class="about-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                </span>
+                <h3>Coordinate</h3>
+                <p>Assign responsibility and monitor progress.</p>
+              </article>
+              <article class="panel about-card">
+                <span class="about-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></svg>
+                </span>
+                <h3>Resolve</h3>
+                <p>Close cases with evidence and accountability.</p>
+              </article>
+            </div>
           </section>
-          <section class="panel about-block">
-            <h2>Who it is for</h2>
-            <p>Ward officers, shift leads and small city teams. One screen for the morning handover and one queue for the day.</p>
+
+          <section class="about-section" aria-labelledby="about-audience-title">
+            <h2 id="about-audience-title" class="about-section-title">Built for people</h2>
+            <div class="about-audience">
+              <article class="panel about-card">
+                <h3>Municipal teams</h3>
+                <p>Manage complaints, prioritize work and make informed decisions.</p>
+              </article>
+              <article class="panel about-card">
+                <h3>Citizens</h3>
+                <p>Report civic issues through a simple and accessible interface.</p>
+              </article>
+            </div>
           </section>
-          <section class="panel about-block wide">
-            <h2>How it works, in five steps</h2>
-            <ol class="about-steps">
-              <li>Load the requests. The sample is New York 311. A labelled fictional Indian sample shows the same screen for an Indian city.</li>
-              <li>Count and rank. Five cards, three charts and a repeat view use the same filtered rows.</li>
-              <li>Triage. Age, repeat count and a fixed type weight give each open case a priority, a due date and a plain reason.</li>
-              <li>Work the queue. Open a case, set an owner, add a note and a proof note.</li>
-              <li>Close with proof. No proof means no close. Every step is written to history.</li>
-            </ol>
+
+          <section class="panel about-source" aria-labelledby="about-source-title">
+            <div class="about-source-head">
+              <h2 id="about-source-title">Data sources</h2>
+              <a class="about-source-link" href="https://data.cityofnewyork.us/d/erm2-nwe9" target="_blank" rel="noopener noreferrer">
+                NYC Open Data — 311 Service Requests
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 3h6v6"/><path d="M10 14 21 3"/><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></svg>
+              </a>
+            </div>
+            <p>Built using real NYC complaint data, with a fictional Indian city dataset demonstrating geographic adaptability. Demonstration datasets are separate from live municipal records and do not represent official government integration.</p>
           </section>
-          <section class="panel about-block">
-            <h2>Data sources</h2>
-            <p>Live feed: NYC Open Data, 311 Service Requests. Sample file: 8,000 New York rows from 4 to 30 August 2026. Indian sample: 400 fictional rows for the city of Nagar. The database holds the desk records.</p>
-          </section>
-          <section class="panel about-block">
-            <h2>Team split</h2>
-            <p><strong>Alfin:</strong> product, screens, desk, server. <strong>Arijeet:</strong> data, counts, charts, map.</p>
-          </section>
-          <section class="panel about-block wide">
-            <h2>What is not finished</h2>
-            <p>The map is still the simple area drawing; a proper geographic map is on the way. The English line for Hindi and Marathi text comes from a fixed small dictionary, not a translation service. One city, one desk, one shift.</p>
-          </section>
+
+          <footer class="about-team">
+            <p class="about-team-label">Designed &amp; developed by</p>
+            <p class="about-team-names">Arijeet Singh · Alfin Tom George</p>
+            <p class="about-team-org">Synapse AI 2026</p>
+          </footer>
         </div>
       </section>
 

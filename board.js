@@ -126,6 +126,7 @@ function applyRoute() {
 function paintPageBlocks() {
   const summary = state.summary || buildSummary(state.cases, state.filter);
   paintCases(summary);
+  paintSupervisorCases(summary);
   paintQueuePage(summary);
   paintMapNumbers(summary);
   paintSupervisor();
@@ -166,6 +167,44 @@ function paintCases(summary) {
   }
   $("cases-meta").textContent = number(Math.min(state.casesLimit, rows.length)) + " of " + number(rows.length) + " cases";
   $("cases-more").hidden = rows.length <= state.casesLimit;
+}
+
+function paintSupervisorCases(summary) {
+  const body = $("supervisor-cases-body");
+  if (!body) return;
+  let rows = filterCases(state.cases, state.filter);
+  body.replaceChildren();
+  for (const item of rows.slice(0, 40)) {
+    const tr = document.createElement("tr");
+    const key = document.createElement("td");
+    const link = document.createElement("button");
+    link.type = "button";
+    link.className = "link-button";
+    link.textContent = item.key;
+    link.addEventListener("click", () => openCase(item.key));
+    key.append(link);
+    const prob = document.createElement("td");
+    prob.textContent = item.problem;
+    const ward = document.createElement("td");
+    ward.textContent = item.borough;
+    const status = document.createElement("td");
+    status.textContent = item.status;
+    const prio = document.createElement("td");
+    prio.textContent = item.priority || "";
+    tr.append(key, prob, ward, status, prio);
+    body.append(tr);
+  }
+  if (!rows.length) {
+    const tr = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 5;
+    cell.className = "no-data";
+    cell.textContent = "No cases match this view.";
+    tr.append(cell);
+    body.append(tr);
+  }
+  const meta = $("supervisor-cases-meta");
+  if (meta) meta.textContent = number(Math.min(40, rows.length)) + " of " + number(rows.length) + " cases";
 }
 
 function paintQueuePage(summary) {
@@ -211,6 +250,13 @@ function paintMapNumbers(summary) {
 }
 
 function paintSupervisor() {
+  const headline = $("supervisor-headline");
+  if (headline) {
+    const open = state.cases.filter(isOpen).length;
+    const past = state.cases.filter(item => !isOpen(item) ? false : true).length;
+    const noOwner = state.queue.filter(row => !(row.owner || "").trim()).length;
+    headline.textContent = number(open) + " open · " + number(state.queue.filter(r=>r.pastDue).length) + " past due · " + number(noOwner) + " need an owner";
+  }
   const body = $("supervisor-body");
   const line = $("supervisor-line");
   const chart = $("supervisor-chart");
@@ -523,6 +569,7 @@ function render() {
   paintControls(summary);
   paintShowing(summary);
   paintCases(summary);
+  paintSupervisorCases(summary);
   paintQueuePage(summary);
   paintMapNumbers(summary);
   paintSupervisor();
@@ -1611,6 +1658,40 @@ function askQuestion(text) {
   $("ask-rows").hidden = !answer.rows;
 }
 
+async function askSupervisor(text) {
+  const question = String(text || "").trim();
+  if (!question) return;
+  const rows = filterCases(state.cases, state.filter).slice(0, 300).map(item => ({
+    key: item.key, problem: item.problem, borough: item.borough,
+    status: item.status, priority: item.priority || null,
+  }));
+  const box = $("supervisor-ask-answer");
+  const lead = $("supervisor-ask-lead");
+  const detail = $("supervisor-ask-detail");
+  try {
+    const response = await fetch("/api/ask", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({question, rows}),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) throw new Error(data.error || "model unavailable");
+    lead.textContent = data.answer;
+    detail.textContent = "Rows used: " + (data.rowsUsed ?? rows.length);
+    box.hidden = false;
+    return;
+  } catch (error) {
+    const answer = answerQuestion({
+      cases: state.cases,
+      summary: state.summary || buildSummary(state.cases, state.filter),
+      question,
+    });
+    lead.textContent = answer.lead;
+    detail.textContent = (answer.detail || "") + " The model is not available.";
+    box.hidden = false;
+  }
+}
+
 /* ---------- live feed ---------- */
 
 let lastSyncSeen = null;
@@ -2076,6 +2157,13 @@ function wire() {
       refresh({drill: Boolean(state.drill) && !$("drill").hidden});
     });
   }
+  if ($("map-expand")) {
+    $("map-expand").addEventListener("click", () => {
+      const panel = $("map-panel");
+      const expanded = panel.classList.toggle("map-expanded");
+      $("map-expand").textContent = expanded ? "Shrink" : "Expand";
+    });
+  }
   if ($("geo-metric")) {
     $("geo-metric").addEventListener("change", event => {
       state.geoMetric = event.target.value;
@@ -2185,6 +2273,12 @@ function wire() {
     event.preventDefault();
     askQuestion($("ask-input").value);
   });
+  if ($("supervisor-ask-form")) {
+    $("supervisor-ask-form").addEventListener("submit", event => {
+      event.preventDefault();
+      askSupervisor($("supervisor-ask-input").value);
+    });
+  }
   $("ask-rows").addEventListener("click", () => {
     if (!state.askRows) return;
     state.filter = cleanFilter({...state.filter, ...state.askRows});

@@ -217,6 +217,7 @@
             </div>
             <div class="geo-head-actions">
               <button id="geo-back" class="button button-ghost" type="button" hidden>Back to city</button>
+              <button id="map-expand" class="button button-ghost" type="button">Expand</button>
               <span class="panel-meta" id="map-meta"></span>
             </div>
           </header>
@@ -477,9 +478,47 @@
       <section class="view" id="view-supervisor" hidden>
         <header class="view-head">
           <h1>Supervisor</h1>
-          <p class="panel-hint">Who is carrying what, and who is behind.</p>
+          <p class="panel-hint">See the city, run the work.</p>
         </header>
-        <p class="insight-lead" id="supervisor-line">Reading the cases…</p>
+        <p class="headline-numbers" id="supervisor-headline">Reading the cases…</p>
+        <section class="panel ask" aria-labelledby="supervisor-ask-title">
+          <header class="panel-head">
+            <h2 id="supervisor-ask-title">Ask the city</h2>
+            <span class="panel-meta" id="supervisor-ask-meta">Gemini or fixed questions</span>
+          </header>
+          <form class="ask-form" id="supervisor-ask-form" role="search">
+            <input id="supervisor-ask-input" type="text" placeholder="Ask about open cases, age, repeats or closes" aria-label="Ask a question about the data">
+            <button class="button button-solid" type="submit">Ask</button>
+          </form>
+          <div class="ask-answer" id="supervisor-ask-answer" hidden>
+            <p class="ask-lead" id="supervisor-ask-lead"></p>
+            <p class="ask-detail" id="supervisor-ask-detail"></p>
+          </div>
+        </section>
+        <div data-slot="tools"></div>
+        <div class="band band-supervisor">
+          <div class="supervisor-map" data-slot="map"></div>
+          <section class="panel" aria-labelledby="supervisor-cases-title">
+            <header class="panel-head">
+              <h2 id="supervisor-cases-title">Complaints</h2>
+              <span class="panel-meta" id="supervisor-cases-meta"></span>
+            </header>
+            <div class="table-scroll tall">
+              <table class="case-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Case</th>
+                    <th scope="col">Problem</th>
+                    <th scope="col">Ward</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Priority</th>
+                  </tr>
+                </thead>
+                <tbody id="supervisor-cases-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </div>
         <section class="panel" aria-labelledby="supervisor-chart-title">
           <header class="panel-head">
             <h2 id="supervisor-chart-title">Open cases per owner</h2>
@@ -506,7 +545,6 @@
               <tbody id="supervisor-body"></tbody>
             </table>
           </div>
-          <p class="panel-hint">No owner row first: those cases need an owner. Click an owner to see their cases.</p>
         </section>
       </section>
 

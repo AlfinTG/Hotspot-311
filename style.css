@@ -1264,3 +1264,6 @@ svg { display: block; }
 .door strong { display: block; font-size: 16px; margin-bottom: 4px; }
 .door span { color: var(--muted); font-size: 13px; }
 @media (max-width: 600px) { .landing-doors { grid-template-columns: 1fr; } .landing-title { font-size: 22px; } }
+
+.panel-map.map-expanded { grid-column: 1 / -1; }
+.panel-map.map-expanded .map { min-height: 420px; }

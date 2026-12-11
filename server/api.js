@@ -734,3 +734,42 @@ api.get("/history", wrap(async (req, res) => {
   );
   res.json({case: key, history: result.rows});
 }));
+
+api.post("/ask", wrap(async (req, res) => {
+  const question = text(req.body?.question);
+  const rows = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 300) : [];
+  if (!question) return res.status(400).json({error: "No question was sent.", fallback: true});
+
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({error: "The model is not available.", fallback: true});
+  }
+
+  const prompt =
+    "You are a city operations assistant. Answer the question using only the rows in the JSON below. " +
+    "Do not invent a number or a fact that is not in the rows. " +
+    "Reply with one short paragraph, then a final line exactly 'Rows used: N' where N is the number of rows in the JSON. " +
+    "Question: " + question + "\\nRows: " + JSON.stringify(rows);
+
+  const url = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
+  let response;
+  try {
+    response = await fetch(url, {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "x-goog-api-key": process.env.GEMINI_API_KEY},
+      body: JSON.stringify({
+        contents: [{parts: [{text: prompt}]}],
+        generationConfig: {temperature: 0},
+      }),
+    });
+  } catch {
+    return res.status(502).json({error: "The model is not available.", fallback: true});
+  }
+  if (!response.ok) return res.status(502).json({error: "The model is not available.", fallback: true});
+  let data;
+  try { data = await response.json(); } catch {
+    return res.status(502).json({error: "The model is not available.", fallback: true});
+  }
+  const answer = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+  if (!answer) return res.status(502).json({error: "The model is not available.", fallback: true});
+  res.json({ok: true, answer, rowsUsed: rows.length});
+}));

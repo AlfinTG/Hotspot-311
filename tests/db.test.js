@@ -141,6 +141,51 @@ test("C3 summary respects the current filter", {skip}, async () => {
   assert.equal(body.byBorough[0].borough, "Brooklyn");
 });
 
+test("C3 the five cards and age bands match the page", {skip}, async () => {
+  const {body} = await get("/api/summary");
+  assert.equal(body.insights.open, body.totals.open);
+  assert.equal(body.insights.noOwner, body.totals.open, "no work items yet, so every open case has no owner");
+  assert.equal(body.insights.pastDue, 0);
+  assert.equal(body.insights.closedOnReference, localCity.insights.closedOnReference);
+  assert.equal(body.referenceDay, localCity.referenceDay);
+  assert.ok(Math.abs(body.insights.medianAgeDays - localCity.insights.medianAgeDays) < 0.001);
+  assert.deepEqual(body.byAge.map(band => band.total), localCity.byAge.map(band => band.total));
+  assert.equal(body.byAge.reduce((sum, band) => sum + band.total, 0), body.totals.open);
+});
+
+test("GET /api/queue lists open cases with the desk fields", {skip}, async () => {
+  const {status, body} = await get("/api/queue?borough=Queens");
+  assert.equal(status, 200);
+  assert.ok(body.rows.length > 0 && body.rows.length <= 20);
+  for (const row of body.rows) {
+    assert.equal(row.borough, "Queens");
+    assert.equal(row.pastDue, false);
+    assert.ok(row.key && row.opened);
+  }
+});
+
+test("KPI filters open the rows behind the number", {skip}, async () => {
+  const summary = await get("/api/summary");
+  const none = await get("/api/cases?owner=none&limit=1");
+  assert.equal(none.status, 200);
+  assert.equal(none.body.total, summary.body.insights.noOwner);
+
+  let ageTotal = 0;
+  for (const band of ["0-2", "3-7", "8-30", "30+"]) {
+    const rows = await get("/api/cases?status=open&age=" + encodeURIComponent(band) + "&limit=1");
+    assert.equal(rows.status, 200);
+    ageTotal += rows.body.total;
+  }
+  assert.equal(ageTotal, summary.body.totals.open, "age bands add up to open cases");
+
+  const closed = await get("/api/cases?closedDay=" + summary.body.referenceDay + "&limit=1");
+  assert.equal(closed.body.total, summary.body.insights.closedOnReference);
+
+  const search = await get("/api/cases?q=Queens&limit=5");
+  assert.ok(search.body.total > 0);
+  for (const row of search.body.rows) assert.equal(row.borough, "Queens");
+});
+
 test("GET /api/cases pages the same total as the summary", {skip}, async () => {
   const summary = await get("/api/summary?borough=Queens");
   const first = await get("/api/cases?borough=Queens&limit=5&offset=0");

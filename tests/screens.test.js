@@ -75,7 +75,7 @@ test("P4 map has five shapes and keeps Unknown off the map", () => {
   assert.deepEqual(names, ["Bronx", "Brooklyn", "Manhattan", "Queens", "Staten Island"]);
   assert.equal(MAP_SHAPES.some(shape => shape.name === "Unknown"), false);
   assert.ok(mapShade(100, 100) > mapShade(10, 100), "more requests is darker");
-  assert.equal(mapShade(0, 100), 0.06, "an empty borough still has a faint shape");
+  assert.ok(mapShade(0, 100) > 0 && mapShade(0, 100) < 0.2, "an empty borough still has a faint shape");
 });
 
 test("P5 drill rows match the number that was clicked", () => {
@@ -123,14 +123,32 @@ test("P7 chart rows add up and every chart carries a row count", () => {
   const cityTotal = citySummary.totals.total;
   const boroughSum = citySummary.byBorough.reduce((sum, entry) => sum + entry.total, 0);
   const problemSum = citySummary.byProblem.reduce((sum, entry) => sum + entry.total, 0);
+  const ageSum = citySummary.byAge.reduce((sum, entry) => sum + entry.total, 0);
   assert.equal(boroughSum, cityTotal, "borough counts add up to the row count");
   assert.equal(problemSum, cityTotal, "problem counts add up to the row count");
+  assert.equal(ageSum, citySummary.totals.open, "age bands add up to the open count");
   for (const entry of citySummary.byDay) {
     assert.ok(Number.isInteger(entry.total) && entry.total > 0, "each day shows its count");
   }
   assert.ok(html.includes('id="borough-meta"') && html.includes('id="map-meta"') &&
-    html.includes('id="problem-meta"') && html.includes('id="day-meta"'),
+    html.includes('id="problem-meta"') && html.includes('id="age-meta"'),
   "each panel has a place for its row count");
+});
+
+test("five number cards: open, closed on the reference day, median age, desk figures", () => {
+  const {insights, totals, byAge, referenceDay} = citySummary;
+  assert.equal(insights.open, totals.open);
+  assert.ok(insights.closedOnReference > 0, "the last day in the file has closes");
+  assert.ok(insights.closedOnReference < totals.closed);
+  assert.ok(insights.medianAgeDays > 0 && insights.medianAgeDays < 30);
+  assert.equal(referenceDay, "2026-08-30");
+  assert.equal(insights.pastDue, null, "no work records in the CSV alone");
+  assert.equal(insights.noOwner, null);
+  assert.equal(byAge.reduce((sum, band) => sum + band.total, 0), insights.open);
+  for (const id of ["kpi-open", "kpi-past-due", "kpi-no-owner", "kpi-closed", "kpi-age"]) {
+    assert.ok(html.includes('id="' + id + '"'), "the page has card " + id);
+  }
+  assert.ok(html.includes('id="queue-body"'), "the work queue panel exists");
 });
 
 test("ALF-8 dates read month first, in both shapes", () => {

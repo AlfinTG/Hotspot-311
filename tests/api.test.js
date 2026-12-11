@@ -24,7 +24,8 @@ test("page loads from the sample with no server database (P1 to P7 regions)", as
   assert.equal(response.status, 200);
   const page = await response.text();
   for (const id of ["answer", "filter-borough", "filter-problem", "filter-status",
-    "borough-list", "problem-list", "map", "day-chart", "drill", "desk", "live-button"]) {
+    "borough-list", "problem-list", "map", "age-chart", "queue-body", "kpi-open",
+    "drill", "desk", "live-button"]) {
     assert.ok(page.includes('id="' + id + '"'), "the page has " + id);
   }
   const csv = await fetch(base + "/data/requests.csv");
@@ -44,6 +45,12 @@ test("GET /api/health says the page must use the file", async () => {
 
 test("GET /api/summary answers 503 and a plain line, never an error screen", async () => {
   const {status, body} = await json("/api/summary");
+  assert.equal(status, 503);
+  assert.equal(body.error, "The database is not connected.");
+});
+
+test("GET /api/queue answers 503 without a database", async () => {
+  const {status, body} = await json("/api/queue");
   assert.equal(status, 503);
   assert.equal(body.error, "The database is not connected.");
 });

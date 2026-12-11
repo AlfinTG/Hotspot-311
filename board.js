@@ -1,13 +1,9 @@
 // The page controller. Plain browser JavaScript, no build step.
 import {readRequests} from "./csv.js";
+import {normalizeCase, formatDay, formatDateTime, isOpen} from "./normalize.js";
+import {answerFor, buildSummary, cleanFilter, filterCases} from "./summary.js";
 import {
-  normalizeCase, dayKey, formatDay, formatDateTime, isOpen,
-} from "./normalize.js";
-import {
-  answerFor, buildSummary, cleanFilter, describeFilter, filterCases,
-} from "./summary.js";
-import {
-  formatCount, renderBoroughs, renderDays, renderMap, renderProblems,
+  formatCount, prettyName, renderAgeBands, renderBoroughs, renderMap, renderProblems,
 } from "./visuals.js";
 import {fetchLive, LIVE_TIMEOUT_MS} from "./live.js";
 
@@ -17,19 +13,22 @@ const PAGE = 200;
 const state = {
   cases: [],
   sampleCases: null,
-  sampleLabel: "Sample file",
-  source: "sample",        // sample | upload | live
-  server: false,           // the API answers and the database is up
+  source: "sample",
+  server: false,
   filter: cleanFilter({status: "all"}),
   summary: null,
-  drill: null,             // {total, rows, offset, key}
+  queue: [],
+  drill: null,
+  drillSort: "opened_desc",
   deskKey: null,
   deskNote: null,
   showAllProblems: false,
-  loading: false,
 };
 
 const number = value => Number(value || 0).toLocaleString("en-US");
+const dayShort = new Intl.DateTimeFormat("en-GB", {
+  timeZone: "UTC", day: "numeric", month: "short",
+});
 
 function abortAfter(milliseconds) {
   const controller = new AbortController();
@@ -43,31 +42,55 @@ function setNotice(text, warning = false) {
   line.classList.toggle("is-warning", Boolean(warning) && Boolean(text));
 }
 
-/* ---------- filter helpers ---------- */
-
 function filterParams(extra = {}) {
   const params = new URLSearchParams();
-  if (state.filter.borough) params.set("borough", state.filter.borough);
-  if (state.filter.problem) params.set("problem", state.filter.problem);
-  if (state.filter.status !== "all") params.set("status", state.filter.status);
-  if (state.filter.day) params.set("day", state.filter.day);
+  const {borough, problem, status, q, age, owner, due, closedDay} = state.filter;
+  if (borough) params.set("borough", borough);
+  if (problem) params.set("problem", problem);
+  if (status !== "all") params.set("status", status);
+  if (q) params.set("q", q);
+  if (age) params.set("age", age);
+  if (owner) params.set("owner", owner);
+  if (due) params.set("due", due);
+  if (closedDay) params.set("closedDay", closedDay);
   for (const [key, value] of Object.entries(extra)) params.set(key, String(value));
   return params;
 }
 
-function fillSelects() {
-  const options = buildSummary(state.cases, {});
-  const borough = $("filter-borough");
-  const problem = $("filter-problem");
-  borough.replaceChildren(new Option("All boroughs", ""));
-  for (const entry of options.byBorough) borough.add(new Option(entry.borough, entry.borough));
-  problem.replaceChildren(new Option("All problems", ""));
-  for (const entry of options.byProblem) problem.add(new Option(entry.problem, entry.problem));
-  borough.value = state.filter.borough;
-  problem.value = state.filter.problem;
+function scopeParams() {
+  const params = filterParams();
+  params.delete("status");
+  return params;
 }
 
 /* ---------- loading ---------- */
+
+function fillSelects() {
+  const options = buildSummary(state.cases, {});
+  $("filter-borough").replaceChildren(new Option("All boroughs", ""));
+  for (const entry of options.byBorough) $("filter-borough").add(new Option(entry.borough, entry.borough));
+  $("filter-problem").replaceChildren(new Option("All problems", ""));
+  for (const entry of options.byProblem) $("filter-problem").add(new Option(prettyName(entry.problem), entry.problem));
+  $("filter-borough").value = state.filter.borough;
+  $("filter-problem").value = state.filter.problem;
+}
+
+function localQueue() {
+  const scope = {...state.filter, status: "open", owner: "", due: "", closedDay: ""};
+  return filterCases(state.cases, scope)
+    .sort((left, right) => (left.opened || 0) - (right.opened || 0))
+    .slice(0, 20)
+    .map(item => ({
+      key: item.key,
+      problem: item.problem,
+      agency: item.agency,
+      borough: item.borough,
+      owner: "",
+      due: null,
+      state: "Open",
+      pastDue: false,
+    }));
+}
 
 function setCases(cases, source, label) {
   state.cases = cases;
@@ -75,12 +98,16 @@ function setCases(cases, source, label) {
   state.filter = cleanFilter({status: state.filter.status});
   state.drill = null;
   state.deskKey = null;
-  $("source-name").textContent = label + " · " + number(cases.length) + " requests";
+  state.showAllProblems = false;
+  $("source-name")?.replaceChildren(label);
+  $("crumb-view").textContent = source === "live" ? "Live feed" : "City Overview";
   hideDrill();
   $("desk").hidden = true;
   fillSelects();
   state.summary = buildSummary(state.cases, state.filter);
+  state.queue = localQueue();
   render();
+  void label;
 }
 
 async function loadSample() {
@@ -92,33 +119,42 @@ async function loadSample() {
     .filter(item => item.key && item.opened !== null);
   if (!cases.length) throw new Error("The sample file has no readable rows.");
   state.sampleCases = cases;
-  state.sampleLabel = "Sample file";
-  setCases(cases, "sample", state.sampleLabel);
+  setCases(cases, "sample", "Sample file");
 }
 
-async function loadSummary() {
-  const response = await fetch("/api/summary?" + filterParams(), {signal: abortAfter(8000)});
-  if (!response.ok) throw new Error("The summary endpoint did not answer.");
-  state.summary = await response.json();
+async function fetchJson(path, milliseconds = 8000) {
+  const response = await fetch(path, {signal: abortAfter(milliseconds)});
+  if (!response.ok) throw new Error("The server did not answer.");
+  return response.json();
+}
+
+async function loadServerData() {
+  const [summary, queue] = await Promise.all([
+    fetchJson("/api/summary?" + filterParams()),
+    fetchJson("/api/queue?" + scopeParams()),
+  ]);
+  state.summary = summary;
+  state.queue = queue.rows || [];
 }
 
 async function checkServer() {
   try {
-    const response = await fetch("/api/health", {signal: abortAfter(4000)});
-    if (!response.ok) throw new Error("The server did not answer.");
-    const health = await response.json();
+    const health = await fetchJson("/api/health", 4000);
     if (!health.db) {
       state.server = false;
-      setNotice("Showing the sample file. The database is not connected.", true);
+      setNotice("Showing the sample file. The database is not connected.");
       return;
     }
     state.server = true;
-    await loadSummary();
+    await loadServerData();
     render();
-    setNotice("Counts come from the database. Every row opens the cases behind it.");
+    setNotice("Counts and the work queue come from the database.");
   } catch {
     state.server = false;
-    setNotice("Showing the sample file. The server is not reachable.", true);
+    state.summary = buildSummary(state.cases, state.filter);
+    state.queue = localQueue();
+    render();
+    setNotice("Showing the sample file. The server is not reachable.");
   }
 }
 
@@ -126,14 +162,16 @@ async function refresh({drill = Boolean(state.drill) && !$("drill").hidden, rese
   if (reset) state.drill = null;
   if (state.server) {
     try {
-      await loadSummary();
+      await loadServerData();
     } catch {
       state.server = false;
       state.summary = buildSummary(state.cases, state.filter);
-      setNotice("Showing the sample file. The server is not reachable.", true);
+      state.queue = localQueue();
+      setNotice("Showing the sample file. The server is not reachable.");
     }
   } else {
     state.summary = buildSummary(state.cases, state.filter);
+    state.queue = localQueue();
   }
   render();
   if (drill) await openDrill(false);
@@ -142,64 +180,147 @@ async function refresh({drill = Boolean(state.drill) && !$("drill").hidden, rese
 
 /* ---------- render ---------- */
 
-function measureKey() {
-  return state.filter.status === "closed" ? "closed" : "open";
-}
-
 function render() {
   const summary = state.summary || buildSummary(state.cases, state.filter);
   paintAnswer(summary);
-  paintFigures(summary);
-  paintBoroughs(summary);
+  paintKpis(summary);
   paintMap(summary);
+  paintQueue(summary);
+  paintBoroughs(summary);
   paintProblems(summary);
-  paintDays(summary);
+  paintAge(summary);
   paintControls(summary);
 }
 
 function paintAnswer(summary) {
   const answer = answerFor(summary, state.filter);
-  $("answer-eyebrow").textContent = answer.eyebrow;
   $("answer").textContent = answer.lead;
   $("answer-detail").textContent = answer.detail;
 }
 
-function paintFigures(summary) {
-  const {total, open, closed, medianCloseHours} = summary.totals;
-  $("value-total").textContent = number(total);
-  $("value-open").textContent = number(open);
-  $("value-closed").textContent = number(closed);
-  $("value-median").textContent = medianCloseHours === null
-    ? "—"
-    : medianCloseHours < 48
-      ? medianCloseHours.toFixed(1) + " h"
-      : (medianCloseHours / 24).toFixed(1) + " days";
-  $("median-hint").textContent = "Over " + number(closed) + " closed rows";
+function referenceShort(summary) {
+  if (!summary.asOf) return "the last row";
+  return dayShort.format(new Date(summary.asOf));
 }
 
-function paintBoroughs(summary) {
-  renderBoroughs($("borough-list"), summary.byBorough, {
-    selected: state.filter.borough,
-    measure: measureKey(),
-    onPick: pickBorough,
-  });
-  $("borough-meta").textContent = summary.byBorough.length + " boroughs · " +
-    number(summary.totals.total) + " rows";
+function formatAge(days) {
+  if (days === null || days === undefined) return "—";
+  return (days >= 10 ? Math.round(days) : Math.round(days * 10) / 10) + " d";
+}
+
+function paintKpis(summary) {
+  const {open, closedOnReference, medianAgeDays, pastDue, noOwner} = summary.insights;
+  const reference = referenceShort(summary);
+  $("value-open").textContent = number(open);
+  $("hint-open").textContent = number(summary.totals.total) + " rows in view";
+
+  $("value-past").textContent = pastDue === null ? "—" : number(pastDue);
+  $("hint-past").textContent = pastDue === null ? "Desk offline" : "due before " + reference;
+  $("kpi-past-due").classList.toggle("is-idle", pastDue === null);
+
+  $("value-owner").textContent = noOwner === null ? "—" : number(noOwner);
+  $("hint-owner").textContent = noOwner === null ? "Desk offline" : "of " + number(open) + " open cases";
+  $("kpi-no-owner").classList.toggle("is-idle", noOwner === null);
+
+  $("value-closed").textContent = number(closedOnReference);
+  $("label-closed").textContent = summary.asOf && isToday(summary.asOf) ? "Closed today" : "Closed " + reference;
+  $("hint-closed").textContent = "latest day in file";
+
+  $("value-age").textContent = formatAge(medianAgeDays);
+  $("hint-age").textContent = "open cases, as of " + reference;
+}
+
+function isToday(iso) {
+  return iso.slice(0, 10) === new Date().toISOString().slice(0, 10);
 }
 
 function paintMap(summary) {
   const drawn = summary.byBorough.filter(entry => entry.borough !== "Unknown");
   renderMap($("map"), drawn, {
     selected: state.filter.borough,
-    measure: measureKey(),
+    measure: "open",
     onPick: pickBorough,
   });
-  const unknown = summary.byBorough.find(entry => entry.borough === "Unknown");
-  $("map-meta").textContent = drawn.length + " boroughs · " + number(summary.totals.total) + " rows";
-  if (unknown) {
-    $("map").setAttribute("aria-label",
-      "Borough map. " + number(unknown.total) + " rows have no borough and are not drawn.");
+  $("map-meta").textContent = drawn.length + " boroughs · " + number(summary.totals.open) + " open";
+}
+
+function queueRow(row) {
+  const tr = document.createElement("tr");
+  if (row.pastDue) tr.className = "is-past-due";
+  tr.title = "Open case " + row.key + " at the desk";
+  tr.addEventListener("click", () => openCase(row.key));
+
+  const keyCell = document.createElement("td");
+  const key = document.createElement("button");
+  key.type = "button";
+  key.className = "queue-key";
+  key.textContent = row.key;
+  key.addEventListener("click", event => {
+    event.stopPropagation();
+    openCase(row.key);
+  });
+  keyCell.append(key);
+
+  const problem = document.createElement("td");
+  problem.textContent = prettyName(row.problem) || "Not stated";
+  const borough = document.createElement("td");
+  borough.textContent = row.borough || "Unknown";
+  const owner = document.createElement("td");
+  owner.className = row.owner ? "queue-owner" : "queue-missing";
+  owner.textContent = row.owner || "Unassigned";
+  const due = document.createElement("td");
+  if (row.due) {
+    due.textContent = row.due.slice(0, 10);
+    if (row.pastDue) due.className = "past-flag";
+  } else {
+    due.className = "queue-missing";
+    due.textContent = "—";
   }
+  const stateCell = document.createElement("td");
+  const tag = document.createElement("span");
+  tag.className = "status-tag " + (row.state === "closed" ? "is-closed" : "is-open");
+  tag.textContent = (row.state || "open").replaceAll("_", " ");
+  stateCell.append(tag);
+  const arrow = document.createElement("td");
+  arrow.className = "queue-arrow";
+  arrow.textContent = "→";
+
+  tr.append(keyCell, problem, borough, owner, due, stateCell, arrow);
+  return tr;
+}
+
+function paintQueue(summary) {
+  const body = $("queue-body");
+  body.replaceChildren();
+  if (!state.queue.length) {
+    const tr = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 7;
+    cell.className = "no-data";
+    cell.textContent = "No open cases in this view.";
+    tr.append(cell);
+    body.append(tr);
+  } else {
+    for (const row of state.queue) body.append(queueRow(row));
+  }
+  const past = state.queue.filter(row => row.pastDue).length;
+  $("queue-meta").textContent = state.queue.length + " shown · " + number(summary.totals.open) +
+    " open" + (past ? " · " + past + " past due" : "");
+}
+
+function paintBoroughs(summary) {
+  renderBoroughs($("borough-list"), summary.byBorough.filter(entry => entry.borough !== "Unknown"), {
+    selected: state.filter.borough,
+    measure: "open",
+    onPick: pickBorough,
+  });
+  $("borough-meta").textContent = number(summary.totals.open) + " open";
+  const named = summary.byBorough.filter(entry => entry.borough !== "Unknown");
+  const lead = named[0];
+  $("borough-hint").textContent = lead && summary.totals.open
+    ? lead.borough + " holds " + Math.round(lead.open / summary.totals.open * 100) +
+      "% of the open cases in this view."
+    : "No open cases in this view.";
 }
 
 function paintProblems(summary) {
@@ -207,56 +328,88 @@ function paintProblems(summary) {
   const shown = state.showAllProblems ? all : all.slice(0, 10);
   renderProblems($("problem-list"), shown, {
     selected: state.filter.problem,
-    measure: measureKey(),
+    measure: "open",
     onPick: pickProblem,
   });
-  $("problem-meta").textContent = shown.length + " of " + all.length + " types · " +
-    number(summary.totals.total) + " rows";
+  $("problem-meta").textContent = shown.length + " of " + all.length + " · " + number(summary.totals.open) + " open";
   const button = $("show-all-problems");
   button.hidden = all.length <= 10;
-  button.textContent = state.showAllProblems
-    ? "Show the top ten"
-    : "Show all " + all.length + " problem types";
+  button.textContent = state.showAllProblems ? "Show the top ten" : "Show all " + all.length + " problem types";
 }
 
-function paintDays(summary) {
-  renderDays($("day-chart"), summary.byDay, {
-    selected: state.filter.day,
-    measure: measureKey(),
-    onPick: pickDay,
+function paintAge(summary) {
+  renderAgeBands($("age-chart"), summary.byAge, {
+    selected: state.filter.age,
+    onPick: pickAge,
   });
-  $("day-meta").textContent = summary.byDay.length + " days · " +
-    number(summary.totals.total) + " rows";
+  const total = summary.byAge.reduce((sum, entry) => sum + entry.total, 0);
+  $("age-meta").textContent = number(total) + " open";
+  $("age-hint").textContent = "Ages run to " + referenceShort(summary) + ", the newest row in the file.";
 }
 
 function paintControls(summary) {
   $("filter-borough").value = state.filter.borough;
   $("filter-problem").value = state.filter.problem;
   $("filter-status").value = state.filter.status;
-  const chip = $("day-chip");
-  chip.hidden = !state.filter.day;
-  if (state.filter.day) {
-    $("day-chip-label").textContent = "Day: " + formatDay(Date.parse(state.filter.day + "T00:00:00Z"));
+  $("search").value = state.filter.q;
+  paintChips(summary);
+}
+
+function paintChips() {
+  const chips = $("chips");
+  chips.replaceChildren();
+  const entries = [];
+  if (state.filter.q) entries.push({key: "q", label: "Search: " + state.filter.q});
+  if (state.filter.age) entries.push({key: "age", label: "Age: " + state.filter.age + " days"});
+  if (state.filter.owner === "none") entries.push({key: "owner", label: "No owner"});
+  if (state.filter.due === "past") entries.push({key: "due", label: "Past due"});
+  if (state.filter.closedDay) entries.push({key: "closedDay", label: "Closed " + state.filter.closedDay});
+  for (const entry of entries) {
+    const chip = document.createElement("span");
+    chip.className = "chip";
+    chip.append(entry.label);
+    const close = document.createElement("button");
+    close.type = "button";
+    close.textContent = "×";
+    close.setAttribute("aria-label", "Clear " + entry.label);
+    close.addEventListener("click", () => {
+      state.filter[entry.key] = "";
+      if (entry.key === "age") state.filter.status = "all";
+      refresh({drill: false});
+    });
+    chip.append(close);
+    chips.append(chip);
   }
-  $("answer-eyebrow").title = describeFilter(state.filter, summary.totals.total);
 }
 
 /* ---------- filter actions ---------- */
 
 function pickBorough(name) {
   state.filter.borough = state.filter.borough === name ? "" : name;
-  $("filter-borough").value = state.filter.borough;
+  state.filter.age = "";
+  state.filter.owner = "";
+  state.filter.due = "";
+  state.filter.closedDay = "";
   refresh({drill: true});
 }
 
 function pickProblem(name) {
   state.filter.problem = state.filter.problem === name ? "" : name;
-  $("filter-problem").value = state.filter.problem;
+  state.filter.age = "";
+  state.filter.owner = "";
+  state.filter.due = "";
+  state.filter.closedDay = "";
   refresh({drill: true});
 }
 
-function pickDay(day) {
-  state.filter.day = state.filter.day === day ? "" : day;
+function pickAge(band) {
+  state.filter.status = "open";
+  state.filter.age = state.filter.age === band ? "" : band;
+  refresh({drill: true});
+}
+
+function setScopeFilter(changes) {
+  Object.assign(state.filter, changes);
   refresh({drill: true});
 }
 
@@ -265,8 +418,12 @@ function pickDay(day) {
 function drillLabel() {
   const parts = [];
   if (state.filter.borough) parts.push(state.filter.borough);
-  if (state.filter.problem) parts.push(state.filter.problem);
-  if (state.filter.day) parts.push(formatDay(Date.parse(state.filter.day + "T00:00:00Z")));
+  if (state.filter.problem) parts.push(prettyName(state.filter.problem));
+  if (state.filter.q) parts.push("“" + state.filter.q + "”");
+  if (state.filter.age) parts.push(state.filter.age + " days");
+  if (state.filter.owner === "none") parts.push("no owner");
+  if (state.filter.due === "past") parts.push("past due");
+  if (state.filter.closedDay) parts.push("closed " + state.filter.closedDay);
   if (state.filter.status !== "all") parts.push(state.filter.status + " only");
   return parts.length ? parts.join(" · ") : "All rows";
 }
@@ -289,7 +446,9 @@ function caseRow(item, {fromServer}) {
   keyCell.append(keyButton);
 
   const problem = document.createElement("td");
-  problem.textContent = item.problem || "Not stated";
+  problem.textContent = prettyName(item.problem) || "Not stated";
+  const agency = document.createElement("td");
+  agency.textContent = item.agency || "—";
   const borough = document.createElement("td");
   borough.textContent = item.borough || "Unknown";
   const opened = document.createElement("td");
@@ -301,19 +460,19 @@ function caseRow(item, {fromServer}) {
   tag.textContent = item.status || (openNow ? "Open" : "Closed");
   status.append(tag);
 
-  row.append(keyCell, problem, borough, opened, status);
+  row.append(keyCell, problem, agency, borough, opened, status);
   return row;
 }
 
 async function fetchDrillRows(offset) {
   if (state.server) {
-    const params = filterParams({limit: PAGE, offset, sort: "opened_desc"});
-    const response = await fetch("/api/cases?" + params, {signal: abortAfter(8000)});
-    if (!response.ok) throw new Error("The case list did not answer.");
-    return response.json();
+    const params = filterParams({limit: PAGE, offset, sort: state.drillSort});
+    return fetchJson("/api/cases?" + params);
   }
-  const rows = filterCases(state.cases, state.filter)
-    .sort((left, right) => (right.opened || 0) - (left.opened || 0));
+  let rows = filterCases(state.cases, state.filter);
+  rows = rows.sort((left, right) => state.drillSort === "opened_asc"
+    ? (left.opened || 0) - (right.opened || 0)
+    : (right.opened || 0) - (left.opened || 0));
   return {total: rows.length, rows: rows.slice(offset, offset + PAGE)};
 }
 
@@ -322,7 +481,7 @@ async function openDrill(scroll = true) {
   try {
     const payload = await fetchDrillRows(offset);
     const rows = state.drill ? state.drill.rows.concat(payload.rows) : payload.rows;
-    state.drill = {total: payload.total, rows, key: state.drill ? state.drill.key : null};
+    state.drill = {total: payload.total, rows};
     paintDrill();
     if (scroll) {
       $("drill").hidden = false;
@@ -343,21 +502,18 @@ function paintDrill() {
   if (!rows.length) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 5;
+    cell.colSpan = 6;
     cell.className = "no-data";
     cell.textContent = "No rows match this view.";
     row.append(cell);
     body.append(row);
   } else {
-    for (const item of rows) {
-      body.append(caseRow(item, {fromServer: state.server}));
-    }
+    for (const item of rows) body.append(caseRow(item, {fromServer: state.server}));
   }
   const more = $("drill-more");
   more.hidden = rows.length >= total;
   more.textContent = "Show " + Math.min(PAGE, total - rows.length) + " more of " + number(total);
   $("drill-sub").textContent = drillLabel() + ". Click a key to open that case at the desk.";
-  $("drill-more").dataset.offset = String(rows.length);
 }
 
 /* ---------- desk ---------- */
@@ -432,9 +588,7 @@ async function loadDesk() {
     return;
   }
   try {
-    const response = await fetch("/api/cases/" + encodeURIComponent(key), {signal: abortAfter(8000)});
-    const payload = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(payload.error || "This case is not in the database.");
+    const payload = await fetchJson("/api/cases/" + encodeURIComponent(key));
     paintDesk(payload);
   } catch (error) {
     showDeskEmpty(error.message);
@@ -458,7 +612,7 @@ function paintDesk(payload) {
   id.textContent = item.key;
   const dl = document.createElement("dl");
   const details = [
-    ["Problem", item.problem],
+    ["Problem", prettyName(item.problem)],
     ["Borough", item.borough],
     ["Agency", item.agency],
     ["Opened", formatDateTime(item.opened ? Date.parse(item.opened) : null)],
@@ -477,13 +631,11 @@ function paintDesk(payload) {
   const main = document.createElement("div");
   main.className = "desk-main";
 
-  if (state.deskNote) {
-    main.append(deskMessage(state.deskNote.text, state.deskNote.good));
-  }
+  if (state.deskNote) main.append(deskMessage(state.deskNote.text, state.deskNote.good));
 
   const workSection = document.createElement("section");
   workSection.className = "desk-section";
-  const workTitle = document.createElement("h4");
+  const workTitle = document.createElement("h3");
   workTitle.textContent = "Work items on this case";
   workSection.append(workTitle);
 
@@ -495,33 +647,25 @@ function paintDesk(payload) {
   } else {
     const list = document.createElement("div");
     list.className = "work-list";
-    for (const work of workItems) {
-      list.append(workCard(work, item.key));
-    }
+    for (const work of workItems) list.append(workCard(work));
     workSection.append(list);
   }
   main.append(workSection);
 
   const takeSection = document.createElement("section");
   takeSection.className = "desk-section";
-  const takeTitle = document.createElement("h4");
+  const takeTitle = document.createElement("h3");
   takeTitle.textContent = "Take the case";
   const form = document.createElement("form");
   form.className = "desk-form";
-  form.innerHTML = "";
   const owner = textInput("owner", {required: true, placeholder: "Desk officer name"});
   const due = textInput("due", {type: "date"});
   const openedBy = textInput("opened_by", {value: "Desk officer"});
   const submit = document.createElement("button");
   submit.type = "submit";
-  submit.className = "button button-primary";
+  submit.className = "button button-solid";
   submit.textContent = "Open work item";
-  form.append(
-    field("Owner", owner),
-    field("Due date", due),
-    field("Opened by", openedBy),
-    submit,
-  );
+  form.append(field("Owner", owner), field("Due date", due), field("Opened by", openedBy), submit);
   form.addEventListener("submit", async event => {
     event.preventDefault();
     submit.disabled = true;
@@ -545,7 +689,7 @@ function paintDesk(payload) {
 
   const historySection = document.createElement("section");
   historySection.className = "desk-section";
-  const historyTitle = document.createElement("h4");
+  const historyTitle = document.createElement("h3");
   historyTitle.textContent = "History · newest first";
   historySection.append(historyTitle);
   if (!history.length) {
@@ -582,7 +726,7 @@ function paintDesk(payload) {
   body.append(grid);
 }
 
-function workCard(work, caseKey) {
+function workCard(work) {
   const card = document.createElement("article");
   card.className = "work-item";
 
@@ -594,7 +738,7 @@ function workCard(work, caseKey) {
   const meta = document.createElement("span");
   meta.className = "work-meta";
   meta.textContent = [
-    work.state,
+    work.state.replaceAll("_", " "),
     work.due ? "due " + work.due.slice(0, 10) : "no due date",
     "opened by " + (work.opened_by || "—"),
   ].join(" · ");
@@ -626,7 +770,7 @@ function workCard(work, caseKey) {
   const by = textInput("by", {value: "Desk officer"});
   const add = document.createElement("button");
   add.type = "submit";
-  add.className = "button";
+  add.className = "button button-ghost";
   add.textContent = "Add proof note";
   proofForm.append(field("Proof note", note), field("By", by), add);
   proofForm.addEventListener("submit", async event => {
@@ -644,13 +788,12 @@ function workCard(work, caseKey) {
       await loadDesk();
     }
   });
-
   actions.append(proofForm);
 
   if (work.state !== "closed") {
     const close = document.createElement("button");
     close.type = "button";
-    close.className = "button button-primary";
+    close.className = "button button-solid";
     close.textContent = "Close this case";
     close.addEventListener("click", async () => {
       close.disabled = true;
@@ -684,7 +827,7 @@ async function loadLive() {
   const button = $("live-button");
   if (state.source === "live") {
     if (state.sampleCases) {
-      setCases(state.sampleCases, "sample", state.sampleLabel);
+      setCases(state.sampleCases, "sample", "Sample file");
       setNotice("Back on the sample file.");
       await checkServer();
     }
@@ -697,10 +840,11 @@ async function loadLive() {
   try {
     const rows = await fetchLive(fetch, LIVE_TIMEOUT_MS, 5000);
     state.server = false;
-    setCases(rows, "live", "Live feed · NYC 311");
+    state.deskKey = null;
+    setCases(rows, "live", "Live feed");
     setNotice("Live feed loaded at " + new Date().toLocaleTimeString("en-US") +
       ". The desk stays on the sample database.");
-    button.textContent = "Back to sample file";
+    button.textContent = "Back to sample";
   } catch (error) {
     setNotice(error.message + " The sample file stays on screen.", true);
     button.textContent = label;
@@ -711,13 +855,24 @@ async function loadLive() {
 
 /* ---------- wiring ---------- */
 
+function clearAdvanced() {
+  state.filter.age = "";
+  state.filter.owner = "";
+  state.filter.due = "";
+  state.filter.closedDay = "";
+}
+
 function wire() {
   $("filter-borough").addEventListener("change", event => {
     state.filter.borough = event.target.value;
+    clearAdvanced();
+    state.drillSort = "opened_desc";
     refresh();
   });
   $("filter-problem").addEventListener("change", event => {
     state.filter.problem = event.target.value;
+    clearAdvanced();
+    state.drillSort = "opened_desc";
     refresh();
   });
   $("filter-status").addEventListener("change", event => {
@@ -725,13 +880,22 @@ function wire() {
     refresh();
   });
   $("clear-filters").addEventListener("click", () => {
-    state.filter = cleanFilter({status: state.filter.status});
+    state.filter = cleanFilter({status: "all"});
+    state.drillSort = "opened_desc";
     hideDrill();
+    $("desk").hidden = true;
     refresh({drill: false});
   });
-  $("clear-day").addEventListener("click", () => {
-    state.filter.day = "";
+  $("search-form").addEventListener("submit", event => {
+    event.preventDefault();
+    state.filter.q = $("search").value.trim();
     refresh({drill: true});
+  });
+  $("search").addEventListener("input", event => {
+    if (!event.target.value && state.filter.q) {
+      state.filter.q = "";
+      refresh({drill: Boolean(state.drill) && !$("drill").hidden});
+    }
   });
   $("live-button").addEventListener("click", loadLive);
   $("show-all-problems").addEventListener("click", () => {
@@ -745,11 +909,17 @@ function wire() {
   });
   $("drill-more").addEventListener("click", () => openDrill(false));
 
-  for (const button of document.querySelectorAll("[data-figure]")) {
-    const status = button.dataset.figure;
+  const kpiActions = {
+    open: () => { state.drillSort = "opened_desc"; setScopeFilter({status: "open", age: "", owner: "", due: "", closedDay: ""}); },
+    past: () => { if (state.summary.insights.pastDue !== null) setScopeFilter({status: "open", due: "past", age: "", owner: "", closedDay: ""}); },
+    owner: () => { if (state.summary.insights.noOwner !== null) setScopeFilter({status: "open", owner: "none", age: "", due: "", closedDay: ""}); },
+    closed: () => { state.drillSort = "opened_desc"; setScopeFilter({status: "closed", closedDay: state.summary.referenceDay, age: "", owner: "", due: ""}); },
+    age: () => { state.drillSort = "opened_asc"; setScopeFilter({status: "open", age: "", owner: "", due: "", closedDay: ""}); },
+  };
+  for (const button of document.querySelectorAll("[data-kpi]")) {
     button.addEventListener("click", () => {
-      state.filter.status = status;
-      refresh({drill: true});
+      const action = kpiActions[button.dataset.kpi];
+      if (action) action();
     });
   }
 
@@ -763,8 +933,8 @@ function wire() {
         .filter(item => item.key && item.opened !== null);
       if (!cases.length) throw new Error("No readable rows in this file.");
       state.server = false;
-      setCases(cases, "upload", "Your file · " + file.name);
-      setNotice("Reading your file. Borough and problem options now come from it.", false);
+      setCases(cases, "upload", file.name);
+      setNotice("Reading your file. Borough and problem options now come from it.");
     } catch (error) {
       setNotice(error.message + " The current view stays on screen.", true);
     } finally {

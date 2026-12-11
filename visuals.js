@@ -1,4 +1,4 @@
-// Charts drawn by hand as plain SVG and HTML. Every bar starts at zero.
+// Charts drawn by hand: dark, quiet, zero baseline, every number clickable.
 import {formatDay} from "./normalize.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -7,16 +7,17 @@ const countFormat = new Intl.NumberFormat("en-US");
 export const formatCount = value => countFormat.format(value || 0);
 export const formatShare = value => Math.round((value || 0) * 100) + "%";
 
-/** Bars start at zero. The width is the true share of the largest bar. */
+/** Bars start at zero. Width is the true share of the largest bar. */
 export function barPercent(value, max) {
   if (!(max > 0)) return 0;
   return value / max * 100;
 }
 
-/** Map shade: darker for more. A borough with no rows still shows a faint shape. */
+/** Map shade: five steps of one green ramp. */
 export function mapShade(value, max) {
-  if (!(value > 0) || !(max > 0)) return 0.06;
-  return Math.max(0.14, value / max);
+  if (!(value > 0) || !(max > 0)) return 0.07;
+  const ratio = Math.min(1, value / max);
+  return 0.16 + Math.round(ratio * 4) / 4 * 0.78;
 }
 
 function svgNode(tag, attrs = {}, text) {
@@ -41,7 +42,12 @@ export function prettyName(text) {
   return text.toLowerCase().replace(/(^|[\s/(])([a-z])/g, (match, lead, letter) => lead + letter.toUpperCase());
 }
 
-function rankRow({rank, name, label, value, max, share, note, selected, onPick}) {
+function measureShare(entry, measure, measureTotal) {
+  if (!measureTotal) return "0%";
+  return formatShare(entry[measure] / measureTotal) + " of " + measure;
+}
+
+function rankRow({rank, value, raw, label, note, share, max, selected, onPick}) {
   const item = document.createElement("li");
   const button = document.createElement("button");
   button.type = "button";
@@ -53,9 +59,15 @@ function rankRow({rank, name, label, value, max, share, note, selected, onPick})
   number.className = "rank-num";
   number.textContent = rank + ".";
 
-  const nameLabel = document.createElement("span");
-  nameLabel.className = "rank-name";
-  nameLabel.textContent = label;
+  const text = document.createElement("span");
+  text.className = "rank-text";
+  const name = document.createElement("span");
+  name.className = "rank-name";
+  name.textContent = label;
+  const shareText = document.createElement("span");
+  shareText.className = "rank-share";
+  shareText.textContent = share;
+  text.append(name, shareText);
 
   const total = document.createElement("span");
   total.className = "rank-value";
@@ -67,23 +79,14 @@ function rankRow({rank, name, label, value, max, share, note, selected, onPick})
   fill.style.width = barPercent(value, max).toFixed(2) + "%";
   bar.append(fill);
 
-  const meta = document.createElement("span");
-  meta.className = "rank-meta";
-  const shareText = document.createElement("span");
-  shareText.textContent = share;
-  const noteText = document.createElement("span");
-  noteText.textContent = note || "";
-  meta.append(shareText, noteText);
+  const noteLine = document.createElement("span");
+  noteLine.className = "rank-note";
+  noteLine.textContent = note || "";
 
-  button.append(number, nameLabel, total, bar, meta);
-  button.addEventListener("click", () => onPick(name));
+  button.append(number, text, total, bar, noteLine);
+  button.addEventListener("click", () => onPick(raw));
   item.append(button);
   return item;
-}
-
-function measureShare(entry, measure, measureTotal) {
-  if (!measureTotal) return "0%";
-  return formatShare(entry[measure] / measureTotal) + " of " + measure;
 }
 
 export function renderBoroughs(target, entries, {selected = "", measure = "open", onPick}) {
@@ -95,14 +98,14 @@ export function renderBoroughs(target, entries, {selected = "", measure = "open"
   const measureTotal = entries.reduce((sum, entry) => sum + entry[measure], 0);
   target.replaceChildren(...entries.map((entry, index) => rankRow({
     rank: index + 1,
-    name: entry.borough,
-    label: entry.borough,
     value: entry[measure],
-    max,
+    raw: entry.borough,
+    label: entry.borough,
     share: measureShare(entry, measure, measureTotal),
     note: entry.topProblem
-      ? prettyName(entry.topProblem) + " is largest (" + formatCount(entry.topProblemCount) + " rows)"
+      ? prettyName(entry.topProblem) + " · " + formatCount(entry.topProblemCount)
       : "",
+    max,
     selected: entry.borough === selected,
     onPick,
   })));
@@ -117,45 +120,25 @@ export function renderProblems(target, entries, {selected = "", measure = "open"
   const measureTotal = entries.reduce((sum, entry) => sum + entry[measure], 0);
   target.replaceChildren(...entries.map((entry, index) => rankRow({
     rank: index + 1,
-    name: entry.problem,
-    label: prettyName(entry.problem),
     value: entry[measure],
-    max,
+    raw: entry.problem,
+    label: prettyName(entry.problem),
     share: measureShare(entry, measure, measureTotal),
     note: entry.total === entry[measure]
       ? formatCount(entry.total) + " rows"
       : formatCount(entry.total) + " rows in total",
+    max,
     selected: entry.problem === selected,
     onPick,
   })));
 }
 
 export const MAP_SHAPES = [
-  {
-    name: "Bronx",
-    path: "M188 20 L330 30 L368 78 L344 132 L268 138 L212 108 L186 62 Z",
-    label: [270, 82],
-  },
-  {
-    name: "Manhattan",
-    path: "M156 118 L196 112 L210 214 L200 300 L170 316 L156 244 L148 168 Z",
-    label: [179, 212],
-  },
-  {
-    name: "Queens",
-    path: "M252 148 L344 140 L396 190 L406 268 L360 304 L288 296 L256 232 Z",
-    label: [330, 220],
-  },
-  {
-    name: "Brooklyn",
-    path: "M212 306 L352 300 L372 356 L306 392 L228 384 L196 344 Z",
-    label: [286, 346],
-  },
-  {
-    name: "Staten Island",
-    path: "M70 322 L160 330 L172 378 L104 400 L58 372 Z",
-    label: [110, 360],
-  },
+  {name: "Bronx", path: "M188 20 L330 30 L368 78 L344 132 L268 138 L212 108 L186 62 Z", label: [270, 82]},
+  {name: "Manhattan", path: "M156 118 L196 112 L210 214 L200 300 L170 316 L156 244 L148 168 Z", label: [179, 212]},
+  {name: "Queens", path: "M252 148 L344 140 L396 190 L406 268 L360 304 L288 296 L256 232 Z", label: [330, 220]},
+  {name: "Brooklyn", path: "M212 306 L352 300 L372 356 L306 392 L228 384 L196 344 Z", label: [286, 346]},
+  {name: "Staten Island", path: "M70 322 L160 330 L172 378 L104 400 L58 372 Z", label: [110, 360]},
 ];
 
 export function renderMap(target, entries, {selected = "", measure = "open", onPick}) {
@@ -164,10 +147,8 @@ export function renderMap(target, entries, {selected = "", measure = "open", onP
     const entry = byName.get(shape.name);
     return entry ? entry[measure] : 0;
   }));
-  const width = 440;
-  const height = 420;
   const chart = svgNode("svg", {
-    viewBox: "0 0 " + width + " " + height,
+    viewBox: "0 0 440 420",
     role: "group",
     "aria-label": "Borough map. Click a borough to filter.",
   });
@@ -179,7 +160,7 @@ export function renderMap(target, entries, {selected = "", measure = "open", onP
     const path = svgNode("path", {
       d: shape.path,
       class: "map-shape" + (shape.name === selected ? " is-selected" : ""),
-      fill: "#0e6b58",
+      fill: "#57D98A",
       "fill-opacity": ratio.toFixed(2),
       tabindex: "0",
       role: "button",
@@ -195,20 +176,75 @@ export function renderMap(target, entries, {selected = "", measure = "open", onP
       }
     });
 
-    const light = ratio > 0.55;
-    const label = svgNode("text", {
-      x: shape.label[0], y: shape.label[1],
-      "text-anchor": "middle",
-      class: "map-label" + (light ? " is-light" : ""),
-    }, shape.name);
-    const count = svgNode("text", {
-      x: shape.label[0], y: shape.label[1] + 16,
-      "text-anchor": "middle",
-      class: "map-count" + (light ? " is-light" : ""),
-    }, formatCount(value));
-    chart.append(path, label, count);
+    const light = ratio > 0.5;
+    chart.append(
+      path,
+      svgNode("text", {
+        x: shape.label[0], y: shape.label[1], "text-anchor": "middle",
+        class: "map-label" + (light ? " is-dark" : ""),
+      }, shape.name),
+      svgNode("text", {
+        x: shape.label[0], y: shape.label[1] + 16, "text-anchor": "middle",
+        class: "map-count" + (light ? " is-dark" : ""),
+      }, formatCount(value)),
+    );
   }
   target.replaceChildren(chart);
+}
+
+/** Four age bands. Bar height is the true share of the largest band. */
+export function renderAgeBands(target, entries, {selected = "", onPick}) {
+  if (!entries.length) {
+    empty(target, "No open cases in this view.");
+    return;
+  }
+  const width = 420;
+  const height = 190;
+  const left = 8;
+  const right = 8;
+  const top = 28;
+  const floor = 140;
+  const gap = 18;
+  const slot = (width - left - right - gap * (entries.length - 1)) / entries.length;
+  const max = Math.max(1, ...entries.map(entry => entry.total));
+  const chart = svgNode("svg", {
+    viewBox: "0 0 " + width + " " + height,
+    role: "group",
+    "aria-label": "Open cases by age. Click a band to filter.",
+  });
+
+  entries.forEach((entry, index) => {
+    const x = left + index * (slot + gap);
+    const barHeight = Math.max(2, (floor - top) * entry.total / max);
+    const bar = svgNode("rect", {
+      x, y: floor - barHeight, width: slot, height: barHeight, rx: 3,
+      class: "age-bar" + (entry.band === selected ? " is-selected" : ""),
+      tabindex: "0", role: "button",
+      "aria-label": bandText(entry) + ": " + formatCount(entry.total) + " open cases",
+    });
+    bar.append(svgNode("title", {}, bandText(entry) + ": " + formatCount(entry.total)));
+    bar.addEventListener("click", () => onPick(entry.band));
+    bar.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        onPick(entry.band);
+      }
+    });
+    chart.append(
+      bar,
+      svgNode("text", {x, y: floor + 20, class: "age-axis"}, bandText(entry)),
+      svgNode("text", {x, y: floor + 38, class: "age-count"}, formatCount(entry.total) + " open"),
+    );
+  });
+
+  chart.append(svgNode("line", {
+    x1: left, x2: width - right, y1: floor, y2: floor, class: "age-rule",
+  }));
+  target.replaceChildren(chart);
+}
+
+function bandText(entry) {
+  return entry.label || entry.band;
 }
 
 export function renderDays(target, entries, {selected = "", measure = "open", onPick}) {
@@ -248,6 +284,7 @@ export function renderDays(target, entries, {selected = "", measure = "open", on
     : entries.filter((entry, index) => index % Math.max(1, Math.ceil(entries.length / 10)) === 0)
       .map(entry => entry.day));
   labelled.add(entries[entries.length - 1].day);
+
   entries.forEach(entry => {
     const index = Math.round((Date.parse(entry.day + "T00:00:00Z") - first) / 86400000);
     const x = left + index * slot + slot / 2;
@@ -285,5 +322,6 @@ export function renderDays(target, entries, {selected = "", measure = "open", on
   chart.append(svgNode("text", {
     x: left, y: height - 3, class: "day-axis",
   }, entries.length + (entries.length === 1 ? " day" : " days") + " with rows"));
+  void step;
   target.replaceChildren(chart);
 }

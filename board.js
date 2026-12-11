@@ -7,6 +7,7 @@ import {
 } from "./visuals.js";
 import {fetchLive, LIVE_TIMEOUT_MS} from "./live.js";
 import {readIndia} from "./india.js";
+import {repeatGroups, triageCases} from "./triage.js";
 
 const $ = id => document.getElementById(id);
 const PAGE = 200;
@@ -212,6 +213,7 @@ function render() {
   paintBoroughs(summary);
   paintProblems(summary);
   paintAge(summary);
+  paintRepeat(summary);
   paintControls(summary);
 }
 
@@ -272,6 +274,7 @@ function queueRow(row) {
   if (row.pastDue) tr.className = "is-past-due";
   tr.title = "Open case " + row.key + " at the desk";
   tr.addEventListener("click", () => openCase(row.key));
+  const triage = row.triage;
 
   const keyCell = document.createElement("td");
   const key = document.createElement("button");
@@ -286,35 +289,54 @@ function queueRow(row) {
 
   const problem = document.createElement("td");
   problem.textContent = prettyName(row.problem) || "Not stated";
+  if (triage) {
+    const reason = document.createElement("span");
+    reason.className = "queue-reason";
+    reason.textContent = triage.reason;
+    problem.append(reason);
+  }
   const borough = document.createElement("td");
   borough.textContent = row.borough || "Unknown";
   const owner = document.createElement("td");
   owner.className = row.owner ? "queue-owner" : "queue-missing";
   owner.textContent = row.owner || "Unassigned";
   const due = document.createElement("td");
-  if (row.due) {
-    due.textContent = row.due.slice(0, 10);
+  const dueValue = row.due ? row.due.slice(0, 10) : triage ? new Date(triage.due).toISOString().slice(0, 10) : null;
+  if (dueValue) {
+    due.textContent = dueValue;
     if (row.pastDue) due.className = "past-flag";
   } else {
     due.className = "queue-missing";
     due.textContent = "—";
   }
-  const stateCell = document.createElement("td");
-  const tag = document.createElement("span");
-  tag.className = "status-tag " + (row.state === "closed" ? "is-closed" : "is-open");
-  tag.textContent = (row.state || "open").replaceAll("_", " ");
-  stateCell.append(tag);
+  const priorityCell = document.createElement("td");
+  if (triage) {
+    const tag = document.createElement("span");
+    tag.className = "priority priority-" + triage.priority.toLowerCase();
+    tag.textContent = triage.priority;
+    tag.title = "Score " + triage.score + " of 14";
+    priorityCell.append(tag);
+  } else {
+    priorityCell.className = "queue-missing";
+    priorityCell.textContent = "—";
+  }
   const arrow = document.createElement("td");
   arrow.className = "queue-arrow";
   arrow.textContent = "→";
 
-  tr.append(keyCell, problem, borough, owner, due, stateCell, arrow);
+  tr.append(keyCell, problem, borough, owner, due, priorityCell, arrow);
   return tr;
 }
 
 function paintQueue(summary) {
   const body = $("queue-body");
   body.replaceChildren();
+  const asOf = summary.asOf ? Date.parse(summary.asOf) : null;
+  const triage = asOf ? triageCases(state.cases, asOf) : new Map();
+  const byKey = new Map(state.cases.map(item => [item.key, item]));
+  state.queue = state.queue
+    .map(row => ({...row, triage: triage.get(row.key), item: byKey.get(row.key)}))
+    .sort((left, right) => (right.triage ? right.triage.score : 0) - (left.triage ? left.triage.score : 0));
   if (!state.queue.length) {
     const tr = document.createElement("tr");
     const cell = document.createElement("td");
@@ -327,8 +349,51 @@ function paintQueue(summary) {
     for (const row of state.queue) body.append(queueRow(row));
   }
   const past = state.queue.filter(row => row.pastDue).length;
+  const high = state.queue.filter(row => row.triage && row.triage.priority === "High").length;
   $("queue-meta").textContent = state.queue.length + " shown · " + number(summary.totals.open) +
-    " open" + (past ? " · " + past + " past due" : "");
+    " open" + (high ? " · " + high + " high" : "") + (past ? " · " + past + " past due" : "");
+}
+
+function paintRepeat(summary) {
+  const asOf = summary.asOf ? Date.parse(summary.asOf) : null;
+  const groups = asOf ? repeatGroups(state.cases, asOf) : [];
+  const body = $("repeat-body");
+  body.replaceChildren();
+  if (!groups.length) {
+    const row = document.createElement("tr");
+    const cell = document.createElement("td");
+    cell.colSpan = 4;
+    cell.className = "no-data";
+    cell.textContent = "No repeats in this view.";
+    row.append(cell);
+    body.append(row);
+  } else {
+    for (const group of groups) {
+      const row = document.createElement("tr");
+      row.title = "Open " + group.problem + " in " + group.borough;
+      row.addEventListener("click", () => {
+        state.filter.problem = group.problem;
+        state.filter.borough = group.borough;
+        state.filter.status = "all";
+        state.filter.age = "";
+        state.filter.owner = "";
+        state.filter.due = "";
+        state.filter.closedDay = "";
+        refresh({drill: true});
+      });
+      const type = document.createElement("td");
+      type.textContent = prettyName(group.problem);
+      const ward = document.createElement("td");
+      ward.textContent = group.borough;
+      const total = document.createElement("td");
+      total.textContent = number(group.total);
+      const open = document.createElement("td");
+      open.textContent = number(group.open);
+      row.append(type, ward, total, open);
+      body.append(row);
+    }
+  }
+  $("repeat-meta").textContent = groups.length + " groups · 30 days to " + referenceShort(summary);
 }
 
 function paintBoroughs(summary) {

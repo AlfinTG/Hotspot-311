@@ -29,7 +29,27 @@
 .band-mapfull { grid-template-columns: minmax(0, 1fr) 320px; align-items: start; }
 .band-mapfull .panel-map { min-height: 540px; }
 .map-numbers { min-height: 0; }
-.map-numbers .rank-button { width: 100%; }
+.map-numbers .rank-list { display: grid; gap: 6px; }
+.map-numbers .rank-button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel-2);
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.map-numbers .rank-button:hover { border-color: var(--accent-line); color: var(--text); }
+.map-numbers .rank-value { color: var(--text); font-variant-numeric: tabular-nums; }
+.case-table tbody tr.case-row { cursor: pointer; }
+.case-table tbody tr.case-row:hover { background: var(--panel-2); }
 
 .about-grid {
   display: grid;

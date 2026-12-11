@@ -697,13 +697,19 @@ function hideDrill() {
 
 function caseRow(item, {fromServer}) {
   const row = document.createElement("tr");
+  row.className = "case-row";
+  row.title = "Open case " + item.key;
+  row.addEventListener("click", () => openCase(item.key));
   const keyCell = document.createElement("td");
   const keyButton = document.createElement("button");
   keyButton.type = "button";
   keyButton.className = "case-key";
   keyButton.textContent = item.key;
   keyButton.title = "Open " + item.key + " at the desk";
-  keyButton.addEventListener("click", () => openCase(item.key));
+  keyButton.addEventListener("click", event => {
+    event.stopPropagation();
+    openCase(item.key);
+  });
   keyCell.append(keyButton);
 
   const problem = document.createElement("td");

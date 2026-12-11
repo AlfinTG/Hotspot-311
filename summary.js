@@ -1,5 +1,6 @@
 // Counts for the page. The same functions feed the CSV view and the SQL check.
 import {dayKey, hoursToClose, isOpen, median, formatDays} from "./normalize.js";
+import {triageCases} from "./triage.js";
 
 export const AGE_BANDS = [
   {id: "0-2", label: "0–2 days"},
@@ -33,6 +34,7 @@ export function ageDays(item, asOf) {
 
 export const EMPTY_FILTER = {
   borough: "", problem: "", status: "all", q: "", age: "", owner: "", due: "", closedDay: "",
+  priority: "",
 };
 
 export function cleanFilter(filter = {}) {
@@ -46,6 +48,7 @@ export function cleanFilter(filter = {}) {
     owner: filter.owner === "none" ? "none" : "",
     due: filter.due === "past" ? "past" : "",
     closedDay: /^\d{4}-\d{2}-\d{2}$/.test(filter.closedDay || "") ? filter.closedDay : "",
+    priority: ["High", "Medium", "Low"].includes(filter.priority) ? filter.priority : "",
   };
 }
 
@@ -53,7 +56,12 @@ export function filterCases(cases, filter = {}, options = {}) {
   const active = cleanFilter(filter);
   const asOf = options.asOf === undefined ? ageReference(cases) : options.asOf;
   const needle = active.q.toLowerCase();
+  const priorityMap = active.priority ? triageCases(cases, asOf) : null;
   return cases.filter(item => {
+    if (active.priority) {
+      const entry = priorityMap.get(item.key);
+      if (!entry || entry.priority !== active.priority) return false;
+    }
     if (active.borough && item.borough !== active.borough) return false;
     if (active.problem && item.problem !== active.problem) return false;
     if (active.status === "open" && !isOpen(item)) return false;
@@ -70,7 +78,8 @@ export function filterCases(cases, filter = {}, options = {}) {
       if (!item.owner || item.state === "closed") return false;
     }
     if (needle) {
-      const haystack = [item.key, item.problem, item.agency, item.borough].join(" ").toLowerCase();
+      const haystack = [item.key, item.problem, item.agency, item.borough, item.title]
+        .join(" ").toLowerCase();
       if (!haystack.includes(needle)) return false;
     }
     return true;

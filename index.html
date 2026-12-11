@@ -6,6 +6,7 @@
   <title>Hotspot 311 — City Overview</title>
   <meta name="description" content="Where 311 service requests are piling up, by borough, problem type and age.">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="panel.css">
   <script type="module" src="board.js"></script>
 </head>
 <body>
@@ -38,6 +39,7 @@
         <input id="search" type="search" placeholder="Search key, problem, agency, borough" aria-label="Search requests">
       </form>
       <div class="top-actions">
+        <button id="theme-toggle" class="button button-ghost" type="button" aria-label="Switch theme">Light</button>
         <button id="live-button" class="button button-solid" type="button">Live feed</button>
         <label for="upload" class="button button-ghost file-button">Open CSV
           <input id="upload" type="file" accept=".csv,text/csv">
@@ -110,12 +112,29 @@
             <option value="closed">Closed only</option>
           </select>
         </label>
+        <label class="field">Priority
+          <select id="filter-priority">
+            <option value="">All priorities</option>
+            <option value="High">High</option>
+            <option value="Medium">Medium</option>
+            <option value="Low">Low</option>
+          </select>
+        </label>
         <button id="clear-filters" class="button button-ghost" type="button">Clear filters</button>
+        <button id="copy-link" class="button button-ghost" type="button">Copy link</button>
+        <button id="export-csv" class="button button-ghost" type="button">Export CSV</button>
         <button id="india-button" class="button button-ghost" type="button">Load Indian sample</button>
         <button id="brief-button" class="button button-ghost" type="button">Shift brief</button>
         <span class="dataset-note" id="dataset-note" hidden>Sample data — fictional city</span>
         <span class="chips" id="chips"></span>
+        <p class="showing" id="showing"></p>
       </div>
+
+      <section class="panel empty-state" id="empty-state" hidden>
+        <h2>No cases match these filters</h2>
+        <p class="panel-hint">Clear a filter to see the city again.</p>
+        <button id="empty-clear" class="button button-solid" type="button">Clear filters</button>
+      </section>
 
       <p class="notice" id="notice" role="status" aria-live="polite"></p>
 
@@ -249,16 +268,20 @@
         </div>
       </section>
 
-      <section class="panel desk" id="desk" hidden aria-labelledby="desk-title">
-        <header class="panel-head">
+      <div class="panel-scrim" id="panel-scrim" hidden></div>
+      <aside class="case-panel" id="desk" hidden aria-labelledby="desk-title">
+        <header class="panel-head case-panel-head">
           <div>
-            <h2 id="desk-title">The desk</h2>
-            <p class="panel-hint">Take the case, write what you did, then close it.</p>
+            <h2 id="desk-title">Case detail</h2>
+            <p class="panel-hint" id="desk-sub">Read-only from the loaded file.</p>
           </div>
-          <span class="panel-meta" id="desk-meta"></span>
+          <div class="drill-actions">
+            <span class="panel-meta" id="desk-meta"></span>
+            <button id="desk-close" class="button button-ghost" type="button">Close</button>
+          </div>
         </header>
         <div class="desk-body" id="desk-body"></div>
-      </section>
+      </aside>
     </main>
   </div>
 
@@ -266,5 +289,6 @@
     <p id="foot-source">Sample: 8,000 requests from NYC Open Data, 4 to 30 August 2026. <a href="DATA_SOURCE.md">Data source and limits</a>.</p>
     <p>Every number opens its rows. A case needs an owner, a due date and a proof note before it can close.</p>
   </footer>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
 </body>
 </html>

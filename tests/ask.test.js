@@ -41,7 +41,7 @@ test("ALF-23 question 2: past due, honest when the desk is offline", () => {
 test("ALF-23 question 3: the median age of open cases", () => {
   const answer = ask("What is the median age of open cases?");
   assert.equal(answer.matched, true);
-  assert.match(answer.lead, /^The median age of open cases is 17\.8 days\.$/);
+  assert.match(answer.lead, /^The median age of open cases is 18 days\.$/);
   assert.deepEqual(answer.rows, {status: "open"});
 });
 

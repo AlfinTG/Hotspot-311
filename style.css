@@ -17,6 +17,23 @@
   --font: "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
 }
 
+:root[data-theme="light"] {
+  color-scheme: light;
+  --base: #f3f5f8;
+  --panel: #ffffff;
+  --panel-2: #eef1f5;
+  --line: #d7dee7;
+  --line-soft: #e6ebf1;
+  --text: #151a21;
+  --muted: #5a6675;
+  --faint: #78838f;
+  --accent: #0f8a4d;
+  --accent-soft: rgba(15, 138, 77, .1);
+  --accent-line: rgba(15, 138, 77, .4);
+  --red: #c0392b;
+  --red-soft: rgba(192, 57, 43, .08);
+}
+
 * { box-sizing: border-box; }
 html { font-size: 16px; }
 body {

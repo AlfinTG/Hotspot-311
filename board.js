@@ -116,6 +116,7 @@ function applyRoute() {
 
   if (state.page === "submit") {
     try { if (window.ensureSubmitMap) window.ensureSubmitMap(); } catch (e) {}
+    try { populateSubmitAreas(); } catch (e) {}
   }
   paintPageBlocks();
 }
@@ -1917,13 +1918,18 @@ function wire() {
   function ensureSubmitMap() {
     if (submitMap) return;
     const el = $("submit-map");
-    if (!el || typeof maplibregl === "undefined") return;
+    if (!el) return;
+    if (typeof maplibregl === "undefined") {
+      setTimeout(ensureSubmitMap, 250);
+      return;
+    }
     submitMap = new maplibregl.Map({
       container: el,
       style: "https://demotiles.maplibre.org/style.json",
       center: [-73.99, 40.73],
       zoom: 11,
     });
+    submitMap.on("load", () => { try { submitMap.resize(); } catch (e) {} });
     submitMap.on("click", e => {
       submitPoint = {lat: e.lngLat.lat, lon: e.lngLat.lng};
       submitBorough = boroughFromPoint(submitPoint.lat, submitPoint.lon);
@@ -1932,6 +1938,26 @@ function wire() {
       else submitMarker = new maplibregl.Marker().setLngLat([submitPoint.lon, submitPoint.lat]).addTo(submitMap);
     });
     window.ensureSubmitMap = ensureSubmitMap;
+  }
+
+  function populateSubmitAreas() {
+    const list = $("submit-areas");
+    if (!list || list.children.length) return;
+    const areas = [...new Set((state.cases || []).map(item => item.borough).filter(Boolean))];
+    for (const area of areas) {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = area;
+      button.addEventListener("click", () => {
+        submitBorough = area;
+        submitPoint = null;
+        const text = $("submit-place-text");
+        if (text) text.textContent = area;
+      });
+      item.append(button);
+      list.append(item);
+    }
   }
 
   if ($("submit-form")) {
@@ -1959,7 +1985,7 @@ function wire() {
         showError("Add a photo so the crew can see the problem.");
         return;
       }
-      if (!submitPoint) {
+      if (!submitPoint && !submitBorough) {
         showError("Add the place so the crew can find it.");
         return;
       }
@@ -1987,8 +2013,8 @@ function wire() {
           description: finalDescription,
           name,
           phone,
-          latitude: submitPoint.lat,
-          longitude: submitPoint.lon,
+          latitude: submitPoint ? submitPoint.lat : null,
+          longitude: submitPoint ? submitPoint.lon : null,
         });
         if (result.case) {
           state.cases = [result.case, ...state.cases];

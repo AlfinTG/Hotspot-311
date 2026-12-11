@@ -460,6 +460,14 @@ async function checkServer() {
     }
     state.server = true;
     await loadServerData();
+    if (!state.summary || !state.summary.totals || !state.summary.totals.total) {
+      state.server = false;
+      state.summary = buildSummary(state.cases, state.filter);
+      state.queue = localQueue();
+      render();
+      setNotice("The database is empty. Showing the saved file.");
+      return;
+    }
     render();
     setNotice("Counts and the work queue come from the database.");
   } catch {

@@ -17,3 +17,33 @@ The desk needs the database.
 
 The app needs data in the database once. If the desk is empty, open a terminal
 and run `npm run seed` with the same `DATABASE_URL`.
+
+## Make the database real
+
+The deploy needs one environment variable: `DATABASE_URL`.
+Set it in the Render service settings (or in your shell for local work).
+Never put it in the repository.
+
+Seed the 8,000 New York cases once:
+
+```
+DATABASE_URL="your-connection-string" npm run seed
+```
+
+Run it again any time; it will not duplicate rows.
+
+Check that it worked:
+
+```
+curl https://your-app.onrender.com/api/health
+```
+
+The answer must contain `"db": true`.
+
+```
+curl https://your-app.onrender.com/api/summary
+```
+
+The `totals.total` value must be `8000`, and `totals.open` must be `257`.
+If `totals.total` is `0`, the database is empty and the page will show the
+saved file instead; run the seed command again.

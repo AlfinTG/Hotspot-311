@@ -272,6 +272,7 @@ function setCases(cases, source, label) {
       : source === "upload"
         ? "Your file: " + label + "."
         : "Sample: 8,000 requests from NYC Open Data, 4 to 30 August 2026.";
+  if ($("live-button")) $("live-button").textContent = source === "live" ? "Back to sample" : "Live feed";
   hideDrill();
   $("desk").hidden = true;
   fillSelects();
@@ -1368,9 +1369,11 @@ async function loadLive() {
   if (state.source === "live") {
     if (state.sampleCases) {
       setCases(state.sampleCases, "sample", "Sample file");
-      setNotice("Back on the sample file.");
-      await checkServer();
+    } else {
+      await loadSample();
     }
+    setNotice("Back on the sample file.");
+    await checkServer();
     return;
   }
   const label = button.textContent;

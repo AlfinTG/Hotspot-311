@@ -50,7 +50,7 @@ function buildWhere(source) {
   }
   if (owner === "none") {
     where.push("closed is null and not exists (select 1 from work_items w where w.case_key = cases.key" +
-      " and coalesce(w.owner, '') <> '' and w.state <> 'closed')");
+      " and coalesce(w.owner, '') <> '')");
   }
   if (due === "past") {
     where.push("closed is null and exists (select 1 from work_items w where w.case_key = cases.key" +
@@ -163,7 +163,7 @@ api.get("/summary", wrap(async (req, res) => {
     query(
       "select" +
       " count(*) filter (where not exists (select 1 from work_items w where w.case_key = cases.key" +
-      "   and coalesce(w.owner, '') <> '' and w.state <> 'closed'))::int as no_owner," +
+      "   and coalesce(w.owner, '') <> ''))::int as no_owner," +
       " count(*) filter (where exists (select 1 from work_items w where w.case_key = cases.key" +
       "   and w.state <> 'closed' and w.due is not null" +
       "   and w.due < (select coalesce(max(opened)::date, current_date) from cases)))::int as past_due" +

@@ -9,7 +9,7 @@ import {fetchLive, LIVE_TIMEOUT_MS} from "./live.js";
 import {readIndia} from "./india.js";
 import {getCityProfile, resolveCityByQuery} from "./map/cities.js";
 import {createGeoMap} from "./map/geospatial.js";
-import {buildDepartmentFeatures, extractComplaintFeatures} from "./map/intelligence.js";
+import {buildDepartmentFeatures} from "./map/intelligence.js";
 
 const $ = id => document.getElementById(id);
 const PAGE = 200;
@@ -28,7 +28,7 @@ const state = {
   deskNote: null,
   showAllProblems: false,
   geoMetric: "total",
-  geoLayers: new Set(["zones", "concentration", "departments", "complaints"]),
+  geoLayers: new Set(["zones", "concentration", "departments"]),
   theme: "dark",
   customCity: null,
 };
@@ -270,16 +270,11 @@ function paintMap(summary) {
   const cityProfile = state.customCity || getCityProfile(state.source);
   const asOf = summary.asOf ? Date.parse(summary.asOf) : Date.now();
   const visibleCases = filterCases(state.cases, state.filter, {asOf});
-  const includeResolved = state.filter.status === "closed" || state.filter.status === "all";
-  const {geojson: complaintsGeoJson, exactCount, unmappedCount} = extractComplaintFeatures(
-    visibleCases, asOf, includeResolved,
-  );
   const departmentsGeoJson = buildDepartmentFeatures(cityProfile, visibleCases, asOf);
 
   if (!geoMap) {
     geoMap = createGeoMap($("map"), {
       onPickZone: pickBorough,
-      onPickComplaint: openCase,
       onPickDepartment: deptId => {
         state.filter.q = deptId;
         $("search").value = deptId;
@@ -295,7 +290,6 @@ function paintMap(summary) {
     selectedZone: state.filter.borough,
     metric: state.geoMetric,
     layers: state.geoLayers,
-    complaintsGeoJson,
     departmentsGeoJson,
     theme: state.theme,
   });
@@ -316,10 +310,7 @@ function paintMap(summary) {
       : state.geoMetric === "open"
         ? "Open complaints"
         : "Total complaints";
-    const precisionNote = exactCount > 0
-      ? `${number(exactCount)} exact coordinates · ${number(unmappedCount)} area-level`
-      : `${cityProfile.divisionLabel}-level precision · ${number(unmappedCount)} area-level`;
-    legend.textContent = `Ranked by ${metricName} · ${precisionNote} (Legend)`;
+    legend.textContent = `Ranked by ${metricName} · ${cityProfile.divisionLabel}-level precision (Legend)`;
   }
 
   $("map-meta").textContent = drawn.length + " " + cityProfile.divisionPlural.toLowerCase() +
@@ -644,6 +635,9 @@ async function api(path, method, body) {
 async function openCase(key) {
   state.deskKey = key;
   state.deskNote = null;
+  if (typeof window !== "undefined" && window.location) {
+    window.location.hash = "#/complaints/" + encodeURIComponent(key);
+  }
   $("desk").hidden = false;
   await loadDesk();
   $("desk").scrollIntoView({behavior: "smooth", block: "start"});

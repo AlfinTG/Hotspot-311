@@ -136,13 +136,11 @@ export function createGeoMap(container, callbacks = {}) {
   let currentZones = null;
   let currentSelectedZone = "";
   let currentMetric = "open";
-  let currentLayers = new Set(["zones", "concentration", "complaints", "departments"]);
-  let currentComplaints = { type: "FeatureCollection", features: [] };
+  let currentLayers = new Set(["zones", "concentration", "departments"]);
   let currentDepartments = { type: "FeatureCollection", features: [] };
   let hoverZoneId = null;
   let tooltipEl = null;
   let zoneMarkers = new Map();
-  let pulseFrame = null;
 
   function ensureTooltip() {
     if (tooltipEl) return tooltipEl;
@@ -252,15 +250,6 @@ export function createGeoMap(container, callbacks = {}) {
     if (map.getLayer("zones-label")) {
       map.setPaintProperty("zones-label", "text-color", isDark ? "#F4F4F5" : "#18181B");
       map.setPaintProperty("zones-label", "text-halo-color", isDark ? "#09090B" : "#FFFFFF");
-    }
-    if (map.getLayer("complaint-clusters")) {
-      map.setPaintProperty("complaint-clusters", "circle-color", isDark ? "#27272A" : "#E4E4E7");
-    }
-    if (map.getLayer("complaint-cluster-count")) {
-      map.setPaintProperty("complaint-cluster-count", "text-color", isDark ? "#FAFAFA" : "#18181B");
-    }
-    if (map.getLayer("complaint-points")) {
-      map.setPaintProperty("complaint-points", "circle-stroke-color", isDark ? "#09090B" : "#FFFFFF");
     }
     if (map.getLayer("department-points")) {
       map.setPaintProperty("department-points", "circle-stroke-color", isDark ? "#09090B" : "#FFFFFF");
@@ -390,98 +379,6 @@ export function createGeoMap(container, callbacks = {}) {
       });
     }
 
-    if (!map.getSource("complaints")) {
-      map.addSource("complaints", {
-        type: "geojson",
-        data: currentComplaints,
-        cluster: true,
-        clusterMaxZoom: 14,
-        clusterRadius: 42,
-      });
-    }
-
-    if (!map.getLayer("complaint-clusters")) {
-      map.addLayer({
-        id: "complaint-clusters",
-        type: "circle",
-        source: "complaints",
-        filter: ["has", "point_count"],
-        paint: {
-          "circle-color": currentTheme === "dark" ? "#27272A" : "#E4E4E7",
-          "circle-stroke-color": "#57D98A",
-          "circle-stroke-width": 1.5,
-          "circle-radius": ["step", ["get", "point_count"], 14, 25, 19, 100, 24],
-        },
-      });
-    }
-
-    if (!map.getLayer("complaint-cluster-count")) {
-      map.addLayer({
-        id: "complaint-cluster-count",
-        type: "symbol",
-        source: "complaints",
-        filter: ["has", "point_count"],
-        layout: {
-          "text-field": "{point_count_abbreviated}",
-          "text-size": 11,
-        },
-        paint: {
-          "text-color": currentTheme === "dark" ? "#FAFAFA" : "#18181B",
-        },
-      });
-    }
-
-    if (!map.getLayer("complaint-glow-outer")) {
-      map.addLayer({
-        id: "complaint-glow-outer",
-        type: "circle",
-        source: "complaints",
-        filter: ["!", ["has", "point_count"]],
-        paint: {
-          "circle-color": ["get", "color"],
-          "circle-radius": ["match", ["get", "priority"], "Critical", 14, "High", 12, 10],
-          "circle-opacity": 0.16,
-          "circle-blur": 0.7,
-          "circle-radius-transition": { duration: dur, delay: 0 },
-          "circle-opacity-transition": { duration: dur, delay: 0 },
-        },
-      });
-    }
-
-    if (!map.getLayer("complaint-halo")) {
-      map.addLayer({
-        id: "complaint-halo",
-        type: "circle",
-        source: "complaints",
-        filter: ["!", ["has", "point_count"]],
-        paint: {
-          "circle-color": ["get", "color"],
-          "circle-radius": ["match", ["get", "priority"], "Critical", 8.5, "High", 7.5, 7],
-          "circle-opacity": 0.30,
-          "circle-blur": 0.35,
-          "circle-radius-transition": { duration: dur, delay: 0 },
-          "circle-opacity-transition": { duration: dur, delay: 0 },
-        },
-      });
-    }
-
-    if (!map.getLayer("complaint-points")) {
-      map.addLayer({
-        id: "complaint-points",
-        type: "circle",
-        source: "complaints",
-        filter: ["!", ["has", "point_count"]],
-        paint: {
-          "circle-color": ["get", "color"],
-          "circle-radius": ["match", ["get", "priority"], "Critical", 4, "High", 3.6, 3.2],
-          "circle-stroke-color": currentTheme === "dark" ? "#09090B" : "#FFFFFF",
-          "circle-stroke-width": 1.2,
-          "circle-opacity": 0.98,
-          "circle-radius-transition": { duration: dur, delay: 0 },
-        },
-      });
-    }
-
     if (!map.getSource("departments")) {
       map.addSource("departments", {
         type: "geojson",
@@ -530,20 +427,6 @@ export function createGeoMap(container, callbacks = {}) {
       });
     }
 
-    if (!prefersReducedMotion() && !pulseFrame) {
-      const start = performance.now();
-      const tick = now => {
-        if (!map || !loaded) return;
-        const phase = ((now - start) % 2600) / 2600;
-        const wave = 0.5 - 0.5 * Math.cos(phase * Math.PI * 2);
-        if (map.getLayer("complaint-glow-outer")) {
-          map.setPaintProperty("complaint-glow-outer", "circle-opacity", 0.12 + wave * 0.16);
-        }
-        pulseFrame = requestAnimationFrame(tick);
-      };
-      pulseFrame = requestAnimationFrame(tick);
-    }
-
     syncDataAndVisibility();
   }
 
@@ -565,15 +448,11 @@ export function createGeoMap(container, callbacks = {}) {
       });
     }
 
-    const compSrc = map.getSource("complaints");
-    if (compSrc) compSrc.setData(currentComplaints);
-
     const deptSrc = map.getSource("departments");
     if (deptSrc) deptSrc.setData(currentDepartments);
 
     const showZones = currentLayers.has("zones");
     const showConc = currentLayers.has("concentration");
-    const showComp = currentLayers.has("complaints");
     const showDept = currentLayers.has("departments");
 
     if (map.getLayer("zones-fill")) {
@@ -613,9 +492,6 @@ export function createGeoMap(container, callbacks = {}) {
       map.setLayoutProperty("zones-label", "visibility", "none");
     }
     syncZoneCards();
-    for (const id of ["complaint-clusters", "complaint-cluster-count", "complaint-glow-outer", "complaint-halo", "complaint-points"]) {
-      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", showComp ? "visible" : "none");
-    }
     for (const id of ["department-halo", "department-points", "department-icons"]) {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", showDept ? "visible" : "none");
     }
@@ -679,29 +555,13 @@ export function createGeoMap(container, callbacks = {}) {
       });
 
       map.on("click", "zones-fill", event => {
+        const hitOverlay = map.queryRenderedFeatures(event.point, {
+          layers: ["department-points"],
+        });
+        if (hitOverlay.length) return;
         if (!event.features || !event.features.length) return;
         const name = event.features[0].properties.name;
         if (callbacks.onPickZone) callbacks.onPickZone(name);
-      });
-
-      map.on("click", "complaint-clusters", event => {
-        const features = map.queryRenderedFeatures(event.point, { layers: ["complaint-clusters"] });
-        if (!features.length) return;
-        const clusterId = features[0].properties.cluster_id;
-        map.getSource("complaints").getClusterExpansionZoom(clusterId, (err, zoom) => {
-          if (err) return;
-          map.easeTo({
-            center: features[0].geometry.coordinates,
-            zoom,
-            duration: prefersReducedMotion() ? 0 : 750,
-          });
-        });
-      });
-
-      map.on("click", "complaint-points", event => {
-        if (!event.features || !event.features.length) return;
-        const key = event.features[0].properties.key;
-        if (callbacks.onPickComplaint) callbacks.onPickComplaint(key);
       });
 
       map.on("click", "department-points", event => {
@@ -776,14 +636,13 @@ export function createGeoMap(container, callbacks = {}) {
   }
 
   return {
-    update({ cityProfile, summary, cases = [], selectedZone = "", metric = "open", layers, complaintsGeoJson, departmentsGeoJson, theme }) {
+    update({ cityProfile, summary, cases = [], selectedZone = "", metric = "total", layers, departmentsGeoJson, theme }) {
       const cityChanged = !currentCity || currentCity.id !== cityProfile.id;
       const zoneChanged = currentSelectedZone !== selectedZone;
       currentCity = cityProfile;
       currentSelectedZone = selectedZone;
       currentMetric = metric;
       if (layers) currentLayers = layers;
-      if (complaintsGeoJson) currentComplaints = complaintsGeoJson;
       if (departmentsGeoJson) currentDepartments = departmentsGeoJson;
       if (theme && theme !== currentTheme) {
         currentTheme = theme;

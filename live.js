@@ -14,6 +14,8 @@ export function normalizeLiveRow(row) {
     problem: row.complaint_type,
     borough: row.borough,
     status: row.status,
+    latitude: row.latitude,
+    longitude: row.longitude,
   }, "live");
 }
 

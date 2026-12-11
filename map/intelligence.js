@@ -36,6 +36,34 @@ export function classifyPrecision(item) {
   return { precision: "Unknown", lat: null, lon: null };
 }
 
+export function formatTimeSince(openedMs, asOfMs = Date.now()) {
+  if (!Number.isFinite(openedMs) || !Number.isFinite(asOfMs)) return "Not available";
+  const diffMs = Math.max(0, asOfMs - openedMs);
+  const mins = Math.floor(diffMs / 60000);
+  if (mins < 60) return mins <= 1 ? "1m ago" : `${mins}m ago`;
+  const hours = Math.floor(diffMs / 3600000);
+  if (hours < 24) return `${hours}h ago`;
+  const days = Math.floor(diffMs / 86400000);
+  return days === 1 ? "1d ago" : `${days}d ago`;
+}
+
+export function buildComplaintPreview(item, asOfMs = Date.now()) {
+  if (!item) return null;
+  const priority = classifyPriority(item, asOfMs);
+  const title = item.title && item.title !== item.problem ? item.title : "";
+  return {
+    key: String(item.key || "Unknown"),
+    problem: item.problem || "Unspecified",
+    borough: item.borough || "Not available",
+    status: item.status || "Not available",
+    agency: item.agency && item.agency !== "Not stated" ? item.agency : "Unassigned",
+    priority,
+    color: PRIORITY_COLORS[priority] || PRIORITY_COLORS.Low,
+    timeSince: formatTimeSince(item.opened, asOfMs),
+    description: title,
+  };
+}
+
 /**
  * Build GeoJSON points ONLY for complaints with genuine coordinates.
  * Never fabricates coordinates for administrative-area-only records.
@@ -52,19 +80,13 @@ export function extractComplaintFeatures(cases, asOf, includeResolved = false) {
       unmappedCount++;
       continue;
     }
-    const priority = classifyPriority(item, asOf);
+    const preview = buildComplaintPreview(item, asOf);
     features.push({
       type: "Feature",
       id: item.key,
       geometry: { type: "Point", coordinates: [lon, lat] },
       properties: {
-        key: item.key,
-        problem: item.problem,
-        borough: item.borough,
-        agency: item.agency,
-        status: item.status,
-        priority,
-        color: PRIORITY_COLORS[priority] || PRIORITY_COLORS.Low,
+        ...preview,
         precision,
       },
     });

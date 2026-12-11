@@ -8,7 +8,8 @@ import { getCityProfile, padBounds, resolveCityByQuery } from "../map/cities.js"
 import { NYC_BOROUGHS_GEOJSON } from "../map/nyc-boroughs.js";
 import { rankAreas } from "../map/ranking.js";
 import { buildZoneFeatures, classifyPriority, computeBounds, polygonCentroid } from "../map/zones.js";
-import { buildDepartmentFeatures, classifyPrecision, extractComplaintFeatures, recommendDepartment } from "../map/intelligence.js";
+import { buildDepartmentFeatures, buildComplaintPreview, classifyPrecision, extractComplaintFeatures, formatTimeSince, recommendDepartment } from "../map/intelligence.js";
+import { normalizeLiveRow } from "../live.js";
 
 test("M03/M04: NYC_BOROUGHS_GEOJSON has 5 valid closed WGS84 polygons", () => {
   assert.equal(NYC_BOROUGHS_GEOJSON.features.length, 5);
@@ -194,4 +195,26 @@ test("rankAreas edge cases: ties, all-equal, all-zero, single-area, unavailable,
   const missing = rankAreas([{ name: "A", count: null }]);
   assert.equal(missing.state, "unavailable");
   assert.equal(missing.byName.get("A").tier, "unavailable");
+});
+
+test("Animated complaint preview: buildComplaintPreview and live coordinate forwarding", () => {
+  const asOf = Date.parse("2026-08-30T12:00:00Z");
+  const liveRow = normalizeLiveRow({
+    unique_key: "L-101",
+    created_date: "2026-08-30T09:00:00.000Z",
+    complaint_type: "Water Leak",
+    borough: "BROOKLYN",
+    status: "Open",
+    latitude: "40.6782",
+    longitude: "-73.9442",
+  });
+  assert.equal(liveRow.latitude, 40.6782);
+  assert.equal(liveRow.longitude, -73.9442);
+
+  const preview = buildComplaintPreview(liveRow, asOf);
+  assert.equal(preview.key, "L-101");
+  assert.equal(preview.borough, "Brooklyn");
+  assert.equal(preview.agency, "Unassigned");
+  assert.equal(preview.timeSince, "3h ago");
+  assert.equal(formatTimeSince(null, asOf), "Not available");
 });

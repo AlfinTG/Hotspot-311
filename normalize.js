@@ -85,6 +85,10 @@ export function normalizeCase(raw, source = "sample") {
   const agency = String(raw.agency ?? "").trim();
   const problem = String(raw.problem ?? raw.complaint_type ?? "").trim();
   const status = String(raw.status ?? "").trim();
+  const latRaw = raw.latitude ?? raw.lat;
+  const lonRaw = raw.longitude ?? raw.lon;
+  const lat = latRaw !== undefined && latRaw !== null && latRaw !== "" ? Number(latRaw) : null;
+  const lon = lonRaw !== undefined && lonRaw !== null && lonRaw !== "" ? Number(lonRaw) : null;
   return {
     key,
     opened,
@@ -94,6 +98,7 @@ export function normalizeCase(raw, source = "sample") {
     borough: canonicalBorough(raw.borough),
     status: status || (closed === null ? "Open" : "Closed"),
     title: String(raw.title ?? "").trim(),
+    ...(Number.isFinite(lat) && Number.isFinite(lon) ? {latitude: lat, longitude: lon} : {}),
     source,
   };
 }

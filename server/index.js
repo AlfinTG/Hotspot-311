@@ -8,10 +8,62 @@ import {startAutoSync} from "./sync.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
-export function createApp() {
+// The page loads MapLibre from unpkg, map tiles from the map host, and reads the open
+// city feed. Nothing else may load or be called.
+const CONTENT_SECURITY_POLICY = [
+  "default-src 'self'",
+  "script-src 'self' https://unpkg.com",
+  "style-src 'self' 'unsafe-inline' https://unpkg.com",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://data.cityofnewyork.us https://*.maplibre.org https://demotiles.maplibre.org https://*.openstreetmap.org https://*.basemaps.cartocdn.com",
+  "worker-src 'self' blob:",
+  "frame-ancestors 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+].join("; ");
+
+export function securityHeaders(req, res, next) {
+  res.setHeader("Content-Security-Policy", CONTENT_SECURITY_POLICY);
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "same-origin");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
+  res.removeHeader("X-Powered-By");
+  next();
+}
+
+// A write is 30 a minute per address. Reads are never limited.
+const WRITE_LIMIT = 30;
+const WRITE_WINDOW_MS = 60_000;
+
+export function createWriteLimiter({limit = WRITE_LIMIT, windowMs = WRITE_WINDOW_MS} = {}) {
+  const seen = new Map();
+  return function writeLimiter(req, res, next) {
+    if (req.method !== "POST" && req.method !== "PUT" && req.method !== "PATCH" && req.method !== "DELETE") {
+      return next();
+    }
+    const address = req.ip || req.socket?.remoteAddress || "unknown";
+    const now = Date.now();
+    const list = (seen.get(address) || []).filter(at => now - at < windowMs);
+    if (list.length >= limit) {
+      const wait = Math.ceil((windowMs - (now - list[0])) / 1000);
+      res.setHeader("Retry-After", String(Math.max(1, wait)));
+      return res.status(429).json({error: "Too many writes. Wait a minute and try again."});
+    }
+    list.push(now);
+    seen.set(address, list);
+    if (seen.size > 5000) seen.clear();
+    return next();
+  };
+}
+
+export function createApp({writeLimit = WRITE_LIMIT, writeWindowMs = WRITE_WINDOW_MS} = {}) {
   const app = express();
   app.disable("x-powered-by");
-  app.use(express.json({limit: "100kb"}));
+  app.use(securityHeaders);
+  app.use(express.json({limit: "3mb"}));
+  app.use(createWriteLimiter({limit: writeLimit, windowMs: writeWindowMs}));
 
   app.use("/api", api);
 

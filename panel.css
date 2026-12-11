@@ -3,12 +3,12 @@
 .showing {
   flex-basis: 100%;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: 11px;
 }
 .showing:empty { display: none; }
 
 .empty-state {
-  margin-bottom: 10px;
+  margin-bottom: 8px;
   border-color: var(--accent-line);
 }
 .empty-state[hidden] { display: none; }
@@ -35,7 +35,7 @@
   z-index: 40;
   background: var(--panel);
   border-left: 1px solid var(--line);
-  padding: 14px 16px 26px;
+  padding: 12px 16px 24px;
   box-shadow: -18px 0 40px rgba(0, 0, 0, .3);
   scrollbar-color: #2c333d transparent;
   scrollbar-width: thin;
@@ -45,8 +45,8 @@
   position: sticky;
   top: -14px;
   z-index: 2;
-  margin: -14px -16px 12px;
-  padding: 14px 16px 10px;
+  margin: -12px -16px 12px;
+  padding: 12px 16px 8px;
   background: var(--panel);
   border-bottom: 1px solid var(--line);
 }
@@ -62,7 +62,7 @@
   bottom: 18px;
   z-index: 50;
   max-width: 320px;
-  padding: 9px 13px;
+  padding: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 7px;
   background: var(--panel-2);
@@ -104,7 +104,7 @@ main.is-loading .panel::after {
     border-left: 0;
     border-top: 1px solid var(--line);
     border-radius: 12px 12px 0 0;
-    padding-bottom: 30px;
+    padding-bottom: 32px;
   }
   .toast { left: 12px; right: 12px; bottom: 12px; max-width: none; }
 }

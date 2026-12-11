@@ -27,7 +27,11 @@ export function createApp() {
 
   app.use((error, req, res, next) => {
     if (res.headersSent) return next(error);
-    if (error instanceof NoDatabaseError || error.status === 503) {
+    // A database that is down must read the same as a database that is missing.
+    const offlineCode = String(error.code || "");
+    const databaseDown = /^(ECONN|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|ERR_INVALID_URL|28P01|3D000|57P03|080)/
+      .test(offlineCode);
+    if (error instanceof NoDatabaseError || error.status === 503 || databaseDown) {
       return res.status(503).json({error: "The database is not connected."});
     }
     if (error.status && error.status < 500) {

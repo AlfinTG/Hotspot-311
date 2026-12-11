@@ -43,7 +43,7 @@ test("PART D the page has a title, a description, a favicon and correct tags", a
 test("PART D the saved theme is read before the stylesheet loads", async () => {
   const page = await read("index.html");
   const script = page.indexOf('localStorage.getItem("hotspot-theme")');
-  const sheet = page.indexOf('href="style.css"');
+  const sheet = page.indexOf('href="style.css');
   assert.ok(script > 0, "the head has the theme script");
   assert.ok(script < sheet, "the theme is set before the first paint");
 });

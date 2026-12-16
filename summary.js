@@ -118,6 +118,7 @@ export function buildSummary(cases, filter = {}, options = {}) {
   const boroughs = new Map();
   const problems = new Map();
   const days = new Map();
+  const trends = new Map();
   const ageCounts = new Map(AGE_BANDS.map(band => [band.id, 0]));
 
   for (const item of rows) {
@@ -154,6 +155,15 @@ export function buildSummary(cases, filter = {}, options = {}) {
       bucket.total++;
       if (itemOpen) bucket.open++;
       days.set(day, bucket);
+      const trend = trends.get(day) || {day, created: 0, resolved: 0};
+      trend.created++;
+      trends.set(day, trend);
+    }
+    const closedDay = dayKey(item.closed);
+    if (closedDay) {
+      const trend = trends.get(closedDay) || {day: closedDay, created: 0, resolved: 0};
+      trend.resolved++;
+      trends.set(closedDay, trend);
     }
   }
 
@@ -211,6 +221,7 @@ export function buildSummary(cases, filter = {}, options = {}) {
     byProblem,
     byAge,
     byDay: [...days.values()].sort((left, right) => left.day.localeCompare(right.day)),
+    byTrend: [...trends.values()].sort((left, right) => left.day.localeCompare(right.day)),
   };
 }
 

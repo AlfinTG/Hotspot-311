@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en"><head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Hotspot 311 — Government Operations</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <script src="theme-init.js"></script>
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css"><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="unified-government.css">
+  <script defer src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script type="module" src="unified-government.js"></script>
+</head><body>
+  <a class="skip-link" href="#unified-main">Skip to government operations</a>
+  <nav class="rail unified-rail" aria-label="Government sections">
+    <a class="rail-brand" href="/#/" aria-label="Hotspot 311 home" title="Hotspot 311 home">⌖</a>
+    <button class="rail-item is-current" data-view="overview" type="button"><span>Overview</span></button>
+    <button class="rail-item" data-view="cases" type="button"><span>Cases</span></button>
+    <button class="rail-item" data-view="queue" type="button"><span>Queue</span></button>
+    <button class="rail-item" data-view="map" type="button"><span>Map</span></button>
+    <button class="rail-item" data-view="workload" type="button"><span>Workforce</span></button>
+    <button class="rail-item" data-view="reports" type="button"><span>Reports</span></button>
+    <button class="rail-item" data-view="briefing" type="button"><span>Briefing</span></button>
+    <button class="rail-item" data-view="notifications" type="button"><span>Alerts</span></button>
+    <button class="rail-item rail-desk" data-view="about" type="button"><span>About</span></button>
+  </nav>
+  <div class="shell"><header class="topbar unified-topbar">
+    <strong class="brand-wordmark">Hotspot 311</strong>
+    <label class="unified-context"><span>Dataset</span><select id="context-select" aria-label="Government dataset"></select></label>
+    <span id="context-jurisdiction" class="unified-jurisdiction"></span>
+    <div class="top-actions"><a class="button button-ghost" href="/#/overview">Public demo</a><button id="unified-theme" class="button button-ghost" type="button">Theme</button><button id="unified-logout" class="button button-ghost" type="button">Log out</button></div>
+  </header>
+  <main id="unified-main" class="unified-main">
+    <p id="unified-notice" class="notice" role="status" aria-live="polite"></p>
+    <section class="unified-heading"><p class="eyebrow">Government Operations</p><h1 id="unified-title">Citizen Operations</h1><p id="unified-subtitle">Authorized operational complaints only.</p></section>
+    <section id="unified-overview" data-panel="overview"><div id="unified-kpis" class="unified-kpis"></div><section class="panel unified-panel"><h2>Recent complaints &amp; progress</h2><div id="unified-recent" class="unified-records"></div></section></section>
+    <section data-panel="cases" hidden>
+      <section class="panel unified-panel">
+        <h2>Complaint management</h2>
+        <p class="panel-hint" id="cases-hint"></p>
+        <form id="unified-case-filters" class="unified-filters">
+          <input id="unified-case-search" type="search" placeholder="Search reference, category, area, description" aria-label="Search cases">
+          <select id="unified-case-category" aria-label="Filter category"><option value="">All categories</option></select>
+          <select id="unified-case-area" aria-label="Filter location"><option value="">All locations</option></select>
+          <select id="unified-case-status" aria-label="Filter status">
+            <option value="">All statuses</option>
+            <option>SUBMITTED</option>
+            <option>UNDER_REVIEW</option>
+            <option>ASSIGNED</option>
+            <option>IN_PROGRESS</option>
+            <option>RESOLUTION_SUBMITTED</option>
+            <option>RESOLVED_AWAITING_CONFIRMATION</option>
+            <option>DISPUTED</option>
+            <option>REOPENED</option>
+            <option>CLOSED</option>
+          </select>
+          <select id="unified-case-priority" aria-label="Filter priority">
+            <option value="">All priorities</option>
+            <option>Critical</option>
+            <option>High</option>
+            <option>Moderate</option>
+            <option>Low</option>
+          </select>
+          <select id="unified-case-sort" aria-label="Sort cases">
+            <option value="sla">SLA deadline</option>
+            <option value="priority">Priority</option>
+            <option value="age">Oldest first</option>
+          </select>
+          <button class="button button-solid" type="submit">Apply</button>
+        </form>
+        <div id="unified-cases" class="unified-records"></div>
+      </section>
+      <section id="unified-detail" class="panel unified-panel" hidden></section>
+    </section>
+    <section data-panel="queue" hidden>
+      <section class="panel unified-panel">
+        <h2>Work queue &amp; assignment</h2>
+        <p class="panel-hint" id="queue-hint"></p>
+        <form id="unified-bulk-assignment" class="unified-bulk-form" hidden>
+          <strong id="unified-bulk-count">Select records to assign.</strong>
+          <select id="unified-bulk-department" aria-label="Department"></select>
+          <select id="unified-bulk-jurisdiction" aria-label="Jurisdiction"></select>
+          <select id="unified-bulk-assignee-type" aria-label="Assignee type"><option value="officer">Staff officer</option><option value="contractor">Contractor / crew</option></select>
+          <select id="unified-bulk-officer" aria-label="Supervising officer"></select>
+          <input id="unified-bulk-contractor" maxlength="120" placeholder="Contractor / crew name" hidden>
+          <input id="unified-bulk-note" maxlength="500" placeholder="Assignment note (optional)">
+          <button class="button button-solid" type="submit">Assign selected</button>
+        </form>
+        <div id="unified-queue" class="unified-records"></div>
+      </section>
+    </section>
+    <section data-panel="map" hidden>
+      <section class="panel unified-panel">
+        <div class="unified-map-head">
+          <div>
+            <h2>Interactive operations map</h2>
+            <p id="map-hint" class="panel-hint">View individual complaint pins and affected areas.</p>
+          </div>
+          <div class="unified-map-controls">
+            <label class="unified-inline-field">Metric
+              <select id="unified-map-metric" aria-label="Map metric">
+                <option value="open" selected>Open complaints</option>
+                <option value="total">All complaints</option>
+                <option value="critical">Critical complaints</option>
+              </select>
+            </label>
+          </div>
+        </div>
+        <div class="unified-map-layout">
+          <div>
+            <div id="unified-map" class="unified-map" role="group" aria-label="Active dataset map"></div>
+            <p id="unified-map-status" class="panel-hint"></p>
+          </div>
+          <aside class="unified-area-panel">
+            <h3>Affected areas</h3>
+            <div id="unified-map-areas" class="unified-records"></div>
+          </aside>
+        </div>
+      </section>
+    </section>
+    <section data-panel="workload" hidden>
+      <section class="panel unified-panel">
+        <h2>Workforce monitoring</h2>
+        <p class="panel-hint">Track assigned, completed, pending, and overdue work across officers and contractors.</p>
+        <div id="unified-workload-summary" class="unified-kpis"></div>
+        <div id="unified-workload" class="unified-records"></div>
+      </section>
+    </section>
+    <section data-panel="reports" hidden>
+      <section class="panel unified-panel">
+        <div class="unified-map-head">
+          <div>
+            <h2>Reports &amp; analytics</h2>
+            <p class="panel-hint">Resolved complaint records, government response times, and SLA performance.</p>
+          </div>
+          <button id="unified-export-report" class="button button-solid" type="button">Export resolved CSV</button>
+        </div>
+        <div id="unified-resolution-summary" class="unified-kpis"></div>
+        <div id="unified-resolution-breakdown" class="unified-records"></div>
+        <div class="unified-report-grid">
+          <div><h3>Open by area</h3><div id="unified-report-area"></div></div>
+          <div><h3>Categories</h3><div id="unified-report-category"></div></div>
+          <div class="unified-report-trend"><h3>Created and resolved</h3><div id="unified-report-trend"></div></div>
+        </div>
+        <section class="unified-resolved-log">
+          <h3>Resolved complaint records &amp; response times</h3>
+          <div id="unified-resolved-records" class="unified-records"></div>
+        </section>
+      </section>
+    </section>
+    <section data-panel="briefing" hidden><section class="panel unified-panel"><h2>Daily briefing</h2><div id="unified-briefing" class="unified-records"></div></section></section>
+    <section data-panel="notifications" hidden><section class="panel unified-panel"><h2>Notifications</h2><div id="unified-notifications" class="unified-records"></div></section></section>
+    <section data-panel="about" hidden><section class="panel unified-panel"><h2>About this workspace</h2><p>This unified operations portal connects citizen intake, interactive mapping, work assignment, completion proof verification, workforce monitoring, and response-time reporting.</p></section></section>
+  </main></div>
+</body></html>

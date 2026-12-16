@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0e1116">
+  <title>Hotspot 311 — Citizen Portal</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="citizen.css">
+  <link rel="stylesheet" href="citizen-polish.css">
+  <script defer src="theme-init.js"></script>
+  <script defer src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+  <script type="module" src="citizen.js"></script>
+</head>
+<body class="citizen-body">
+  <header class="citizen-topbar">
+    <a class="citizen-brand" href="/"><svg viewBox="0 0 32 32" width="24" height="24" aria-hidden="true"><circle cx="16" cy="14" r="10.5" fill="none" stroke="currentColor" stroke-opacity=".32" stroke-width="1.5"/><path d="M16 5a9 9 0 0 0-9 9c0 6.2 9 13.5 9 13.5S25 20.2 25 14a9 9 0 0 0-9-9Z" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="16" cy="14" r="3.2" fill="currentColor"/></svg><span>Hotspot 311</span></a>
+    <div class="citizen-user"><span id="citizen-email"></span><button id="portal-theme-toggle" class="button button-ghost" type="button" aria-label="Switch theme" title="Switch theme"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.5 14.2A8.2 8.2 0 0 1 9.8 3.5 8.2 8.2 0 1 0 20.5 14.2Z"/></svg></button><button id="citizen-logout" class="button button-ghost" type="button">Log out</button></div>
+  </header>
+  <div class="citizen-shell">
+    <nav class="citizen-nav" aria-label="Citizen Portal">
+      <button class="is-active" data-view="dashboard" type="button">Dashboard</button>
+      <button data-view="report" type="button">Report an issue</button>
+      <button data-view="complaints" type="button">My complaints</button>
+      <button data-view="track" type="button">Track reference</button>
+      <button data-view="notifications" type="button">Notifications</button>
+      <button data-view="account" type="button">Account</button>
+    </nav>
+    <main class="citizen-main">
+      <p id="citizen-notice" class="citizen-notice" role="status" aria-live="polite"></p>
+      <section data-panel="dashboard">
+        <header class="citizen-heading"><div><p class="eyebrow">Citizen Portal</p><h1>Your civic issues, in one place.</h1><p>Report problems, upload photos, and check whether your complaints have been resolved.</p></div><button class="button button-solid" data-view="report" type="button">Report an issue</button></header>
+        <div class="citizen-stats" id="citizen-stats"></div>
+        <section class="citizen-card"><h2>Recent complaints</h2><div id="citizen-recent" class="citizen-list"></div></section>
+      </section>
+      <section data-panel="report" hidden>
+        <header class="citizen-heading"><div><p class="eyebrow">New complaint</p><h1>Report an issue</h1><p>Upload a photo, drop a pin or pick your area, and submit directly to city operations.</p></div></header>
+        <form id="citizen-report-form" class="citizen-card citizen-form">
+          <label>Category <select id="report-category" required><option value="">Choose a category</option></select><span id="report-ai-suggested" class="ai-suggested" hidden>✦ AI suggested — you can change it</span></label>
+          <label>Area or ward <input id="report-area" maxlength="160" required placeholder="e.g. Ward 4, Central District"></label>
+          <label>Description <textarea id="report-description" minlength="3" maxlength="1000" required placeholder="Describe what happened and where to find it."></textarea></label>
+          <div class="citizen-location"><button id="report-location" class="button button-ghost" type="button">Use my location</button><span id="report-location-status">Click the map to place a pin or enter an area manually.</span></div>
+          <div id="report-map" class="citizen-map" aria-label="Select the issue location on the map"></div>
+          <label>Photo evidence <input id="report-photo" type="file" accept="image/jpeg,image/png,image/webp"><span class="field-help">Optional · JPEG, PNG, or WebP · up to 5 MB</span></label>
+          <label class="ai-consent"><input id="report-ai-consent" type="checkbox"> <span>Use optional AI photo analysis to suggest a category. Your photo is sent to our AI provider only for this suggestion.</span></label>
+          <img id="report-photo-preview" alt="Selected evidence preview" hidden>
+          <button id="report-photo-remove" class="button button-ghost" type="button" hidden>Remove photo</button>
+          <div id="report-ai-analysis" class="ai-analysis" role="status" aria-live="polite" hidden></div>
+          <button class="button button-solid" type="submit">Submit complaint</button>
+        </form>
+      </section>
+      <section data-panel="complaints" hidden>
+        <header class="citizen-heading"><div><p class="eyebrow">Your reports</p><h1>My complaints</h1><p>Check whether your complaints are pending, in progress, or resolved.</p></div></header>
+        <div class="citizen-filter-bar">
+          <input id="citizen-search" type="search" placeholder="Filter by reference ID, category, or area" aria-label="Filter my complaints">
+          <select id="citizen-status-filter" aria-label="Filter by resolution status">
+            <option value="">All statuses</option>
+            <option value="pending">Pending intake</option>
+            <option value="ongoing">Work in progress</option>
+            <option value="resolved">Resolved / closed</option>
+          </select>
+        </div>
+        <div id="citizen-complaints" class="citizen-list"></div>
+        <section id="citizen-detail" class="citizen-card" hidden></section>
+      </section>
+      <section data-panel="track" hidden>
+        <header class="citizen-heading"><div><p class="eyebrow">Status lookup</p><h1>Track a complaint</h1><p>Enter any complaint reference ID to check whether it has been resolved.</p></div></header>
+        <form id="citizen-track-form" class="citizen-card citizen-form">
+          <label>Complaint reference ID
+            <input id="citizen-track-input" required maxlength="80" placeholder="e.g. CIV-2026-... or DEMO-311-005">
+          </label>
+          <button class="button button-solid" type="submit">Check status</button>
+        </form>
+        <section id="citizen-track-result" class="citizen-card" hidden></section>
+      </section>
+      <section data-panel="notifications" hidden><header class="citizen-heading"><div><p class="eyebrow">Updates</p><h1>Notifications</h1></div></header><div id="citizen-notifications" class="citizen-list"></div></section>
+      <section data-panel="account" hidden><header class="citizen-heading"><div><p class="eyebrow">Profile</p><h1>Account</h1></div></header><section id="citizen-account" class="citizen-card"></section></section>
+    </main>
+  </div>
+</body>
+</html>

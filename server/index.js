@@ -1,8 +1,15 @@
 // One Node service. It serves the page and it is the only thing that writes records.
+import "./env.js";
 import path from "node:path";
+import crypto from "node:crypto";
 import {fileURLToPath} from "node:url";
 import express from "express";
 import {api} from "./api.js";
+import {authRouter, loadSession} from "./auth.js";
+import {adminRouter} from "./admin.js";
+import {citizenRouter} from "./citizen.js";
+import {governmentRouter, processEscalations} from "./government.js";
+import {unifiedGovernmentRouter} from "./unified-government.js";
 import {NoDatabaseError, databaseConfigured} from "./db.js";
 import {startAutoSync} from "./sync.js";
 
@@ -16,7 +23,7 @@ const CONTENT_SECURITY_POLICY = [
   "style-src 'self' 'unsafe-inline' https://unpkg.com",
   "img-src 'self' data: blob: https:",
   "font-src 'self' data:",
-  "connect-src 'self' https://data.cityofnewyork.us https://*.maplibre.org https://demotiles.maplibre.org https://*.openstreetmap.org https://*.basemaps.cartocdn.com",
+  "connect-src 'self' https://data.cityofnewyork.us https://*.maplibre.org https://demotiles.maplibre.org https://*.openstreetmap.org https://*.openstreetmap.fr",
   "worker-src 'self' blob:",
   "frame-ancestors 'none'",
   "base-uri 'self'",
@@ -28,7 +35,13 @@ export function securityHeaders(req, res, next) {
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Referrer-Policy", "same-origin");
   res.setHeader("X-Frame-Options", "DENY");
-  res.setHeader("Permissions-Policy", "geolocation=(), microphone=(), camera=()");
+  res.setHeader("Permissions-Policy", "geolocation=(self), microphone=(), camera=(self)");
+  res.setHeader("Cross-Origin-Opener-Policy", "same-origin");
+  res.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+  res.setHeader("X-DNS-Prefetch-Control", "off");
+  if (process.env.NODE_ENV === "production") {
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+  }
   res.removeHeader("X-Powered-By");
   next();
 }
@@ -60,11 +73,24 @@ export function createWriteLimiter({limit = WRITE_LIMIT, windowMs = WRITE_WINDOW
 
 export function createApp({writeLimit = WRITE_LIMIT, writeWindowMs = WRITE_WINDOW_MS} = {}) {
   const app = express();
+  if (process.env.TRUST_PROXY === "true") app.set("trust proxy", 1);
   app.disable("x-powered-by");
+  app.use((req, res, next) => {
+    req.requestId = crypto.randomUUID();
+    res.setHeader("X-Request-ID", req.requestId);
+    next();
+  });
   app.use(securityHeaders);
-  app.use(express.json({limit: "3mb"}));
+  // Base64-encoded 5 MB evidence needs more than 5 MB on the wire.
+  app.use(express.json({limit: "7mb"}));
   app.use(createWriteLimiter({limit: writeLimit, windowMs: writeWindowMs}));
 
+  app.use("/api/v2", loadSession);
+  app.use("/api/v2/auth", authRouter);
+  app.use("/api/v2/admin", adminRouter);
+  app.use("/api/v2/citizen", citizenRouter);
+  app.use("/api/v2/government", governmentRouter);
+  app.use("/api/v2/unified-government", unifiedGovernmentRouter);
   app.use("/api", api);
 
   app.use(express.static(root, {
@@ -93,7 +119,7 @@ export function createApp({writeLimit = WRITE_LIMIT, writeWindowMs = WRITE_WINDO
     if (error.status && error.status < 500) {
       return res.status(error.status).json({error: error.message});
     }
-    console.error(error);
+    console.error("Unhandled request error", {requestId: req.requestId, name: error?.name, code: error?.code});
     res.status(500).json({error: "The server could not finish that request."});
   });
 
@@ -110,5 +136,8 @@ if (runDirectly) {
       ? "Database: DATABASE_URL is set. Run npm run seed once if the tables are empty."
       : "Database: DATABASE_URL is not set. The page will read data/requests.csv.");
     startAutoSync(120_000);
+    const runEscalations = () => processEscalations().catch(error => console.error("Escalation processor error", error.message));
+    runEscalations();
+    setInterval(runEscalations, 60_000).unref();
   });
 }

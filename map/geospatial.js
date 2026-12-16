@@ -12,9 +12,13 @@ const BASEMAP_STYLES = {
     sources: {
       basemap: {
         type: "raster",
-        tiles: ["https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png"],
+        tiles: [
+          "https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+          "https://b.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+          "https://c.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+        ],
         tileSize: 256,
-        attribution: "© CARTO, © OpenStreetMap contributors",
+        attribution: "© OpenStreetMap contributors · Tiles style by HOT",
       },
     },
     layers: [{
@@ -31,9 +35,13 @@ const BASEMAP_STYLES = {
     sources: {
       basemap: {
         type: "raster",
-        tiles: ["https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png"],
+        tiles: [
+          "https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+          "https://b.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+          "https://c.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+        ],
         tileSize: 256,
-        attribution: "© CARTO, © OpenStreetMap contributors",
+        attribution: "© OpenStreetMap contributors · Tiles style by HOT",
       },
     },
     layers: [{
@@ -133,8 +141,10 @@ export function createGeoMap(container, callbacks = {}) {
   let currentMetric = "open";
   let currentLayers = new Set(["zones", "concentration", "departments"]);
   let currentDepartments = { type: "FeatureCollection", features: [] };
+  let currentComplaints = { type: "FeatureCollection", features: [] };
   let hoverZoneId = null;
   let tooltipEl = null;
+  let tooltipHideTimer = null;
   let zoneMarkers = new Map();
 
   function ensureTooltip() {
@@ -142,6 +152,8 @@ export function createGeoMap(container, callbacks = {}) {
     tooltipEl = document.createElement("div");
     tooltipEl.className = "geo-tooltip";
     tooltipEl.hidden = true;
+    tooltipEl.addEventListener("mouseenter", () => clearTimeout(tooltipHideTimer));
+    tooltipEl.addEventListener("mouseleave", () => scheduleHideTooltip());
     container.append(tooltipEl);
     return tooltipEl;
   }
@@ -159,17 +171,31 @@ export function createGeoMap(container, callbacks = {}) {
     }
     if (!show) return;
 
-    for (const f of currentZones.features) {
+    const placed = [];
+    const sorted = [...currentZones.features].sort(
+      (a, b) => (a.properties.importanceRank || 999) - (b.properties.importanceRank || 999),
+    );
+    const cardW = 132;
+    const cardH = 48;
+
+    for (const f of sorted) {
       const p = f.properties;
       const borderHex = p.importanceTier === "high"
-        ? "#FF4545"
+        ? "#EF4444"
         : p.importanceTier === "mid"
-          ? "#FACC15"
+          ? "#EAB308"
           : p.importanceTier === "low"
-            ? "#4ADE80"
+            ? "#22C55E"
             : "#71717A";
       const countText = Number(p.metricValue ?? 0).toLocaleString("en-US") + " complaints";
       const rankText = p.importanceRank ? `#${p.importanceRank}` : "—";
+
+      const centroid = polygonCentroid(f.geometry);
+      const pt = map.project(centroid);
+      const box = {left: pt.x - cardW / 2, right: pt.x + cardW / 2, top: pt.y - cardH / 2, bottom: pt.y + cardH / 2};
+      const overlaps = placed.some(other =>
+        !(box.right < other.left || box.left > other.right || box.bottom < other.top || box.top > other.bottom),
+      );
 
       let marker = zoneMarkers.get(p.name);
       if (!marker) {
@@ -182,7 +208,7 @@ export function createGeoMap(container, callbacks = {}) {
           if (callbacks.onPickZone) callbacks.onPickZone(p.name);
         });
         marker = new globalThis.maplibregl.Marker({ element: el, anchor: "center" })
-          .setLngLat(polygonCentroid(f.geometry))
+          .setLngLat(centroid)
           .addTo(map);
         zoneMarkers.set(p.name, marker);
       }
@@ -191,12 +217,20 @@ export function createGeoMap(container, callbacks = {}) {
       el.querySelector(".geo-zone-name").textContent = p.name;
       el.querySelector(".geo-zone-count").textContent = countText;
       el.querySelector(".geo-zone-rank").textContent = rankText;
-      marker.setLngLat(polygonCentroid(f.geometry));
+      marker.setLngLat(centroid);
+      el.style.display = overlaps ? "none" : "";
+      if (!overlaps) placed.push(box);
     }
   }
 
   function hideTooltip() {
+    clearTimeout(tooltipHideTimer);
     if (tooltipEl) tooltipEl.hidden = true;
+  }
+
+  function scheduleHideTooltip() {
+    clearTimeout(tooltipHideTimer);
+    tooltipHideTimer = setTimeout(hideTooltip, 140);
   }
 
   function showTooltip(point, props) {
@@ -232,15 +266,52 @@ export function createGeoMap(container, callbacks = {}) {
     tip.hidden = false;
   }
 
+  function showComplaintPreview(point, props) {
+    const tip = ensureTooltip();
+    clearTimeout(tooltipHideTimer);
+    tip.className = "geo-tooltip geo-case-preview";
+    tip.replaceChildren();
+    const head = document.createElement("div");
+    head.className = "geo-case-preview-head";
+    const title = document.createElement("strong");
+    title.textContent = props.problem || "Complaint";
+    const priority = document.createElement("span");
+    priority.className = "geo-tip-tag";
+    priority.textContent = props.priority || "Open";
+    head.append(title, priority);
+    const facts = document.createElement("p");
+    facts.className = "geo-case-preview-facts";
+    facts.textContent = `${props.key || "Case"} · ${props.borough || "Area unavailable"} · ${props.timeSince || "Time unavailable"}`;
+    const actions = document.createElement("div");
+    actions.className = "geo-case-preview-actions";
+    const open = document.createElement("button");
+    open.type = "button";
+    open.className = "geo-case-open";
+    open.setAttribute("aria-label", `Open details for ${props.key || "this complaint"}`);
+    open.title = "Open case details";
+    open.textContent = "↗";
+    open.addEventListener("click", event => {
+      event.preventDefault();
+      event.stopPropagation();
+      hideTooltip();
+      if (callbacks.onPickComplaint && props.key) callbacks.onPickComplaint(props.key);
+    });
+    actions.append(open);
+    tip.append(head, facts, actions);
+    tip.style.left = Math.min(container.clientWidth - 238, Math.max(8, point.x + 14)) + "px";
+    tip.style.top = Math.max(8, point.y - 22) + "px";
+    tip.hidden = false;
+  }
+
   function applyThemePaint() {
     if (!map || !loaded) return;
     const isDark = currentTheme === "dark";
-    if (map.getLayer("osm-basemap")) {
-      map.setPaintProperty("osm-basemap", "raster-hue-rotate", isDark ? 205 : 0);
-      map.setPaintProperty("osm-basemap", "raster-brightness-max", isDark ? 0.30 : 1);
-      map.setPaintProperty("osm-basemap", "raster-brightness-min", isDark ? 0.02 : 0);
-      map.setPaintProperty("osm-basemap", "raster-saturation", isDark ? -0.68 : -0.20);
-      map.setPaintProperty("osm-basemap", "raster-contrast", isDark ? 0.32 : 0.04);
+    if (map.getLayer("basemap")) {
+      map.setPaintProperty("basemap", "raster-hue-rotate", isDark ? 205 : 0);
+      map.setPaintProperty("basemap", "raster-brightness-max", isDark ? 0.30 : 1);
+      map.setPaintProperty("basemap", "raster-brightness-min", isDark ? 0.02 : 0);
+      map.setPaintProperty("basemap", "raster-saturation", isDark ? -0.68 : -0.20);
+      map.setPaintProperty("basemap", "raster-contrast", isDark ? 0.32 : 0.04);
     }
     if (map.getLayer("zones-label")) {
       map.setPaintProperty("zones-label", "text-color", isDark ? "#F4F4F5" : "#18181B");
@@ -248,6 +319,9 @@ export function createGeoMap(container, callbacks = {}) {
     }
     if (map.getLayer("department-points")) {
       map.setPaintProperty("department-points", "circle-stroke-color", isDark ? "#09090B" : "#FFFFFF");
+    }
+    if (map.getLayer("complaint-points")) {
+      map.setPaintProperty("complaint-points", "circle-stroke-color", isDark ? "#09090B" : "#FFFFFF");
     }
   }
 
@@ -381,16 +455,51 @@ export function createGeoMap(container, callbacks = {}) {
       });
     }
 
+    if (!map.getSource("complaints")) {
+      map.addSource("complaints", {type: "geojson", data: currentComplaints});
+    }
+
+    if (!map.getLayer("complaint-halo")) {
+      map.addLayer({
+        id: "complaint-halo",
+        type: "circle",
+        source: "complaints",
+        minzoom: 12,
+        paint: {
+          "circle-color": ["get", "color"],
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 7, 16, 13],
+          "circle-opacity": 0.22,
+          "circle-blur": 0.35,
+        },
+      });
+    }
+
+    if (!map.getLayer("complaint-points")) {
+      map.addLayer({
+        id: "complaint-points",
+        type: "circle",
+        source: "complaints",
+        minzoom: 12,
+        paint: {
+          "circle-color": ["get", "color"],
+          "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 3.8, 16, 6.4],
+          "circle-stroke-color": currentTheme === "dark" ? "#09090B" : "#FFFFFF",
+          "circle-stroke-width": 1.5,
+          "circle-opacity": 0.96,
+        },
+      });
+    }
+
     if (!map.getLayer("department-halo")) {
       map.addLayer({
         id: "department-halo",
         type: "circle",
         source: "departments",
         paint: {
-          "circle-color": "#38BDF8",
-          "circle-radius": 15,
-          "circle-opacity": 0.18,
-          "circle-blur": 0.45,
+          "circle-color": "#3B82F6",
+          "circle-radius": 16,
+          "circle-opacity": 0.24,
+          "circle-blur": 0.5,
         },
       });
     }
@@ -401,10 +510,10 @@ export function createGeoMap(container, callbacks = {}) {
         type: "circle",
         source: "departments",
         paint: {
-          "circle-color": "#0F172A",
+          "circle-color": "rgba(15, 23, 42, 0.90)",
           "circle-radius": 11,
-          "circle-stroke-color": "#38BDF8",
-          "circle-stroke-width": 1.5,
+          "circle-stroke-color": "#3B82F6",
+          "circle-stroke-width": 2,
         },
       });
     }
@@ -445,6 +554,8 @@ export function createGeoMap(container, callbacks = {}) {
 
     const deptSrc = map.getSource("departments");
     if (deptSrc) deptSrc.setData(currentDepartments);
+    const complaintSrc = map.getSource("complaints");
+    if (complaintSrc) complaintSrc.setData(currentComplaints);
 
     const showZones = currentLayers.has("zones");
     const showConc = currentLayers.has("concentration");
@@ -452,8 +563,8 @@ export function createGeoMap(container, callbacks = {}) {
 
     if (map.getLayer("zones-fill")) {
       map.setLayoutProperty("zones-fill", "visibility", showZones ? "visible" : "none");
-      const baseOpacity = currentTheme === "dark" ? 0.16 : 0.13;
-      const selectedOpacity = currentTheme === "dark" ? 0.24 : 0.20;
+      const baseOpacity = 0.16;
+      const selectedOpacity = 0.22;
       const baseFill = currentSelectedZone
         ? ["case", ["==", ["get", "name"], currentSelectedZone], showConc ? selectedOpacity : 0.10, 0.05]
         : (showConc ? baseOpacity : 0.06);
@@ -490,6 +601,9 @@ export function createGeoMap(container, callbacks = {}) {
     for (const id of ["department-halo", "department-points", "department-icons"]) {
       if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", showDept ? "visible" : "none");
     }
+    for (const id of ["complaint-halo", "complaint-points"]) {
+      if (map.getLayer(id)) map.setLayoutProperty(id, "visibility", "visible");
+    }
   }
 
   function initMapLibre(cityProfile) {
@@ -505,7 +619,7 @@ export function createGeoMap(container, callbacks = {}) {
 
       map = new globalThis.maplibregl.Map({
         container: mapEl,
-        style: BASEMAP_STYLES[currentTheme] || BASEMAP_STYLES.dark,
+        style: BASEMAP_STYLES.dark,
         center: cityProfile.center,
         zoom: cityProfile.zoom,
         minZoom: Math.max(8, (cityProfile.zoom || 10) - 1.2),
@@ -517,26 +631,39 @@ export function createGeoMap(container, callbacks = {}) {
       let basemapReady = false;
       const basemapTimer = setTimeout(() => {
         if (basemapReady) return;
-        try { map.setStyle({version: 8, sources: {}, layers: []}); } catch (error) {}
         const note = document.createElement("p");
         note.className = "basemap-unavailable";
         note.textContent = BASEMAP_UNAVAILABLE_MESSAGE;
         if (container && !container.querySelector(".basemap-unavailable")) container.append(note);
       }, 3000);
 
+      map.addControl(new globalThis.maplibregl.NavigationControl({ showCompass: false }), "top-right");
       map.addControl(new globalThis.maplibregl.FullscreenControl(), "top-right");
-      map.addControl(new globalThis.maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
       map.addControl(new globalThis.maplibregl.ScaleControl({ maxWidth: 90, unit: "metric" }), "bottom-left");
+
+      map.on("sourcedata", event => {
+        if (event.sourceId === "basemap" && event.isSourceLoaded) {
+          basemapReady = true;
+          clearTimeout(basemapTimer);
+          const note = container?.querySelector(".basemap-unavailable");
+          if (note) note.remove();
+        }
+      });
 
       map.on("load", () => {
         basemapReady = true;
         clearTimeout(basemapTimer);
+        const note = container?.querySelector(".basemap-unavailable");
+        if (note) note.remove();
         loaded = true;
         attachLayers();
         fitCity(cityProfile, true);
       });
 
       map.on("zoomend", () => {
+        syncZoneCards();
+      });
+      map.on("moveend", () => {
         syncZoneCards();
       });
 
@@ -605,6 +732,17 @@ export function createGeoMap(container, callbacks = {}) {
         hideTooltip();
       });
 
+      map.on("mousemove", "complaint-points", event => {
+        if (!event.features || !event.features.length) return;
+        map.getCanvas().style.cursor = "pointer";
+        showComplaintPreview(event.point, event.features[0].properties);
+      });
+
+      map.on("mouseleave", "complaint-points", () => {
+        map.getCanvas().style.cursor = "";
+        scheduleHideTooltip();
+      });
+
       return true;
     } catch {
       return false;
@@ -643,7 +781,7 @@ export function createGeoMap(container, callbacks = {}) {
   }
 
   return {
-    update({ cityProfile, summary, cases = [], selectedZone = "", metric = "total", layers, departmentsGeoJson, theme }) {
+    update({ cityProfile, summary, cases = [], selectedZone = "", metric = "total", layers, departmentsGeoJson, complaintsGeoJson, theme }) {
       const cityChanged = !currentCity || currentCity.id !== cityProfile.id;
       const zoneChanged = currentSelectedZone !== selectedZone;
       currentCity = cityProfile;
@@ -651,12 +789,17 @@ export function createGeoMap(container, callbacks = {}) {
       currentMetric = metric;
       if (layers) currentLayers = layers;
       if (departmentsGeoJson) currentDepartments = departmentsGeoJson;
+      if (complaintsGeoJson) currentComplaints = complaintsGeoJson;
       if (theme && theme !== currentTheme) {
         currentTheme = theme;
         applyThemePaint();
       }
 
       currentZones = buildZoneFeatures(cityProfile, summary, cases, currentMetric);
+
+      if (!map && !fallbackMode && (container.clientWidth === 0 || container.clientHeight === 0)) {
+        return;
+      }
 
       if (fallbackMode || (!map && !initMapLibre(cityProfile))) {
         fallbackMode = true;
@@ -684,13 +827,39 @@ export function createGeoMap(container, callbacks = {}) {
       if (currentCity) fitCity(currentCity);
     },
 
+    centerOn(lngLat) {
+      if (!map) return;
+      map.flyTo({
+        center: lngLat,
+        zoom: Math.max(map.getZoom(), 13),
+        duration: prefersReducedMotion() ? 0 : 750,
+        essential: true,
+      });
+    },
+
     setLayers(layers) {
       currentLayers = layers;
       syncDataAndVisibility();
     },
 
     resize() {
-      if (map) map.resize();
+      if (fallbackMode) return;
+      if (!map && currentCity && container.clientWidth > 0 && container.clientHeight > 0) {
+        if (!initMapLibre(currentCity)) {
+          fallbackMode = true;
+        }
+        return;
+      }
+      if (map) {
+        map.resize();
+        // The shared map panel moves between hidden dashboard views. A second
+        // frame lets MapLibre measure its new visible container reliably.
+        requestAnimationFrame(() => map?.resize());
+        if (loaded && currentCity) {
+          if (currentSelectedZone) flyToZone(currentSelectedZone);
+          else fitCity(currentCity, true);
+        }
+      }
     },
   };
 }

@@ -133,6 +133,159 @@ export function renderProblems(target, entries, {selected = "", measure = "open"
   })));
 }
 
+const ANALYTICS_COLORS = ["#6366F1", "#38BDF8", "#14B8A6", "#A78BFA", "#64748B", "#818CF8", "#2DD4BF"];
+
+function analyticsColor(label) {
+  let hash = 0;
+  for (const char of String(label)) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
+  return ANALYTICS_COLORS[hash % ANALYTICS_COLORS.length];
+}
+
+/** Compact, keyboard-accessible donut with a legend derived from the current filter. */
+export function renderDonut(target, entries, {selected = "", onPick}) {
+  const rows = entries.filter(entry => entry.open > 0);
+  if (!rows.length) return empty(target, "No open complaints in this view.");
+  const total = rows.reduce((sum, entry) => sum + entry.open, 0);
+  const svg = svgNode("svg", {viewBox: "0 0 180 180", class: "donut-svg", role: "group", "aria-label": "Open complaints by borough. Select a legend item to filter."});
+  svg.append(svgNode("circle", {cx: 90, cy: 90, r: 57, class: "donut-track"}));
+  let offset = 0;
+  for (const entry of rows) {
+    const length = total ? entry.open / total * 358 : 0;
+    const segment = svgNode("circle", {
+      cx: 90, cy: 90, r: 57,
+      class: "donut-segment" + (entry.borough === selected ? " is-selected" : ""),
+      stroke: analyticsColor(entry.borough),
+      "stroke-dasharray": `${Math.max(0, length - 1.5).toFixed(3)} ${(360 - length).toFixed(3)}`,
+      "stroke-dashoffset": (-offset).toFixed(3),
+      tabindex: "0", role: "button", "aria-pressed": String(entry.borough === selected),
+      "aria-label": `${entry.borough || "Unknown"}: ${formatCount(entry.open)} open complaints, ${formatShare(entry.open / total)}`,
+    });
+    segment.append(svgNode("title", {}, `${entry.borough || "Unknown"}: ${formatCount(entry.open)} open (${formatShare(entry.open / total)})`));
+    segment.addEventListener("click", () => onPick(entry.borough));
+    segment.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") { event.preventDefault(); onPick(entry.borough); }
+    });
+    svg.append(segment);
+    offset += length;
+  }
+  svg.append(
+    svgNode("text", {x: 90, y: 84, "text-anchor": "middle", class: "donut-total"}, formatCount(total)),
+    svgNode("text", {x: 90, y: 103, "text-anchor": "middle", class: "donut-caption"}, "open"),
+  );
+  const legend = document.createElement("div");
+  legend.className = "donut-legend";
+  for (const entry of rows) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "donut-legend-item" + (entry.borough === selected ? " is-selected" : "");
+    button.title = `${entry.borough || "Unknown"}: ${formatCount(entry.open)} open complaints`;
+    const dot = document.createElement("i");
+    dot.style.background = analyticsColor(entry.borough);
+    const name = document.createElement("span");
+    name.textContent = entry.borough || "Unknown";
+    const value = document.createElement("strong");
+    value.textContent = `${formatCount(entry.open)} · ${formatShare(entry.open / total)}`;
+    button.append(dot, name, value);
+    button.addEventListener("click", () => onPick(entry.borough));
+    legend.append(button);
+  }
+  const layout = document.createElement("div");
+  layout.className = "donut-layout";
+  layout.append(svg, legend);
+  target.replaceChildren(layout);
+}
+
+/** Ranked horizontal bars keep long civic-service names readable. */
+export function renderProblemBars(target, entries, {selected = "", onPick}) {
+  if (!entries.length) return empty(target, "No complaint types in this view.");
+  const max = Math.max(1, ...entries.map(entry => entry.open));
+  const list = document.createElement("div");
+  list.className = "problem-bars";
+  for (const entry of entries) {
+    const row = document.createElement("button");
+    row.type = "button";
+    row.className = "problem-bar-row" + (entry.problem === selected ? " is-selected" : "");
+    row.title = `${prettyName(entry.problem) || "Not stated"}: ${formatCount(entry.open)} open complaints`;
+    const label = document.createElement("span");
+    label.className = "problem-bar-label";
+    label.textContent = prettyName(entry.problem) || "Not stated";
+    const track = document.createElement("span");
+    track.className = "problem-bar-track";
+    const fill = document.createElement("span");
+    fill.className = "problem-bar-fill";
+    fill.style.width = `${barPercent(entry.open, max).toFixed(2)}%`;
+    track.append(fill);
+    const count = document.createElement("strong");
+    count.textContent = formatCount(entry.open);
+    row.append(label, track, count);
+    row.addEventListener("click", () => onPick(entry.problem));
+    list.append(row);
+  }
+  target.replaceChildren(list);
+}
+
+function groupedTrend(entries, granularity) {
+  if (granularity !== "weekly") return entries;
+  const groups = new Map();
+  for (const entry of entries) {
+    const day = new Date(entry.day + "T00:00:00Z");
+    const shift = (day.getUTCDay() + 6) % 7;
+    day.setUTCDate(day.getUTCDate() - shift);
+    const key = day.toISOString().slice(0, 10);
+    const group = groups.get(key) || {day: key, created: 0, resolved: 0};
+    group.created += entry.created || 0;
+    group.resolved += entry.resolved || 0;
+    groups.set(key, group);
+  }
+  return [...groups.values()].sort((a, b) => a.day.localeCompare(b.day));
+}
+
+/** Actual opened and resolved timestamps, displayed without interpolation. */
+export function renderTrendChart(target, entries, {granularity = "daily", onGranularityChange}) {
+  const rows = groupedTrend(entries, granularity);
+  if (rows.length < 2) return empty(target, "Not enough dated records for a trend.");
+  const width = Math.max(300, target.clientWidth || 440);
+  const height = 178;
+  const left = 32, right = 14, top = 20, floor = 136;
+  const max = Math.max(1, ...rows.flatMap(row => [row.created || 0, row.resolved || 0]));
+  const step = (width - left - right) / Math.max(1, rows.length - 1);
+  const point = (value, index) => [left + step * index, floor - ((value || 0) / max) * (floor - top)];
+  const pathFor = field => rows.map((row, index) => `${index ? "L" : "M"}${point(row[field], index).map(n => n.toFixed(1)).join(" ")}`).join(" ");
+  const svg = svgNode("svg", {viewBox: `0 0 ${width} ${height}`, class: "trend-svg", role: "img", "aria-label": `${granularity} complaint trend for new and resolved complaints.`});
+  for (const ratio of [0, .5, 1]) svg.append(svgNode("line", {x1: left, x2: width - right, y1: floor - ratio * (floor - top), y2: floor - ratio * (floor - top), class: "trend-grid"}));
+  for (const [field, color, label] of [["created", "#6366F1", "New"], ["resolved", "#14B8A6", "Resolved"]]) {
+    const path = svgNode("path", {d: pathFor(field), class: "trend-line", stroke: color});
+    path.append(svgNode("title", {}, label));
+    svg.append(path);
+    rows.forEach((row, index) => {
+      const [x, y] = point(row[field], index);
+      const dot = svgNode("circle", {cx: x.toFixed(1), cy: y.toFixed(1), r: 2.6, fill: color, class: "trend-point"});
+      dot.append(svgNode("title", {}, `${row.day}: ${label.toLowerCase()} ${formatCount(row[field] || 0)}`));
+      svg.append(dot);
+    });
+  }
+  const first = rows[0].day, last = rows[rows.length - 1].day;
+  svg.append(svgNode("text", {x: left, y: 160, class: "trend-axis"}, first), svgNode("text", {x: width - right, y: 160, "text-anchor": "end", class: "trend-axis"}, last));
+  const controls = document.createElement("div");
+  controls.className = "trend-controls";
+  for (const option of ["daily", "weekly"]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "trend-toggle" + (option === granularity ? " is-active" : "");
+    button.textContent = option[0].toUpperCase() + option.slice(1);
+    button.setAttribute("aria-pressed", String(option === granularity));
+    button.addEventListener("click", () => onGranularityChange(option));
+    controls.append(button);
+  }
+  const legend = document.createElement("p");
+  legend.className = "trend-legend";
+  legend.append("New ");
+  const newDot = document.createElement("i"); newDot.style.background = "#6366F1";
+  const resolvedDot = document.createElement("i"); resolvedDot.style.background = "#14B8A6";
+  legend.replaceChildren(newDot, document.createTextNode(" New"), resolvedDot, document.createTextNode(" Resolved"));
+  target.replaceChildren(controls, svg, legend);
+}
+
 export const MAP_SHAPES = [
   {name: "Bronx", path: "M188 20 L330 30 L368 78 L344 132 L268 138 L212 108 L186 62 Z", label: [270, 82]},
   {name: "Manhattan", path: "M156 118 L196 112 L210 214 L200 300 L170 316 L156 244 L148 168 Z", label: [179, 212]},
@@ -192,55 +345,176 @@ export function renderMap(target, entries, {selected = "", measure = "open", onP
   target.replaceChildren(chart);
 }
 
-/** Four age bands. Bar height is the true share of the largest band. */
+/** Four age bands rendered as a compact line chart with subtle area fill. */
 export function renderAgeBands(target, entries, {selected = "", onPick}) {
   if (!entries.length) {
     empty(target, "No open cases in this view.");
     return;
   }
-  const width = 420;
-  const height = 190;
-  const left = 8;
-  const right = 8;
-  const top = 28;
-  const floor = 140;
-  const gap = 18;
-  const slot = (width - left - right - gap * (entries.length - 1)) / entries.length;
-  const max = Math.max(1, ...entries.map(entry => entry.total));
-  const chart = svgNode("svg", {
-    viewBox: "0 0 " + width + " " + height,
-    role: "group",
-    "aria-label": "Open cases by age. Click a band to filter.",
-  });
 
-  entries.forEach((entry, index) => {
-    const x = left + index * (slot + gap);
-    const barHeight = Math.max(2, (floor - top) * entry.total / max);
-    const bar = svgNode("rect", {
-      x, y: floor - barHeight, width: slot, height: barHeight, rx: 3,
-      class: "age-bar" + (entry.band === selected ? " is-selected" : ""),
-      tabindex: "0", role: "button",
-      "aria-label": bandText(entry) + ": " + formatCount(entry.total) + " open cases",
+  const draw = animate => {
+    const measured = target.clientWidth || 420;
+    const width = Math.max(300, Math.round(measured));
+    const height = 148;
+    const left = 34;
+    const right = 24;
+    const top = 26;
+    const floor = 120;
+    const plotW = Math.max(80, width - left - right);
+    const plotH = floor - top;
+    const max = Math.max(1, ...entries.map(entry => entry.total));
+    const step = entries.length > 1 ? plotW / (entries.length - 1) : 0;
+
+    const points = entries.map((entry, index) => {
+      const x = entries.length > 1 ? left + index * step : left + plotW / 2;
+      const y = floor - (plotH * entry.total) / max;
+      return {entry, x, y};
     });
-    bar.append(svgNode("title", {}, bandText(entry) + ": " + formatCount(entry.total)));
-    bar.addEventListener("click", () => onPick(entry.band));
-    bar.addEventListener("keydown", event => {
-      if (event.key === "Enter" || event.key === " ") {
-        event.preventDefault();
-        onPick(entry.band);
+
+    const gradId = "age-area-grad-" + Math.random().toString(36).slice(2, 7);
+    const chart = svgNode("svg", {
+      viewBox: `0 0 ${width} ${height}`,
+      width: String(width),
+      height: String(height),
+      class: animate ? "age-svg is-entering" : "age-svg",
+      role: "group",
+      "aria-label": "Open cases by age. Click a category to filter.",
+    });
+
+    const defs = svgNode("defs");
+    const grad = svgNode("linearGradient", {id: gradId, x1: "0", y1: "0", x2: "0", y2: "1"});
+    grad.append(
+      svgNode("stop", {offset: "0%", "stop-color": "var(--age-stroke)", "stop-opacity": "0.18"}),
+      svgNode("stop", {offset: "100%", "stop-color": "var(--age-stroke)", "stop-opacity": "0"}),
+    );
+    defs.append(grad);
+    chart.append(defs);
+
+    // Subtle dashed horizontal grid lines (baseline, mid, top)
+    for (const ratio of [0, 0.5, 1]) {
+      const gy = floor - plotH * ratio;
+      chart.append(svgNode("line", {
+        x1: left,
+        x2: width - right,
+        y1: gy,
+        y2: gy,
+        class: ratio === 0 ? "age-rule" : "age-grid",
+      }));
+    }
+
+    const lineD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(" ");
+    const areaD = `${lineD} L ${points[points.length - 1].x.toFixed(1)} ${floor} L ${points[0].x.toFixed(1)} ${floor} Z`;
+
+    chart.append(svgNode("path", {
+      d: areaD,
+      fill: `url(#${gradId})`,
+      class: "age-area",
+    }));
+
+    let pathLength = 0;
+    for (let i = 1; i < points.length; i++) {
+      pathLength += Math.hypot(points[i].x - points[i - 1].x, points[i].y - points[i - 1].y);
+    }
+    const linePath = svgNode("path", {
+      d: lineD,
+      class: "age-line",
+      style: `--age-len: ${Math.ceil(pathLength + 4)}`,
+    });
+    chart.append(linePath);
+
+    // Minimal floating tooltip inside .age-chart
+    let tip = target.querySelector(".age-tooltip");
+    if (!tip) {
+      tip = document.createElement("div");
+      tip.className = "age-tooltip";
+      tip.hidden = true;
+    }
+
+    const showTip = (p) => {
+      tip.textContent = `${bandText(p.entry)}: ${formatCount(p.entry.total)} open`;
+      tip.hidden = false;
+      const pctX = (p.x / width) * 100;
+      const pctY = (p.y / height) * 100;
+      tip.style.left = `clamp(48px, ${pctX.toFixed(1)}%, calc(100% - 48px))`;
+      tip.style.top = `${Math.max(8, pctY - 12).toFixed(1)}%`;
+    };
+    const hideTip = () => {
+      tip.hidden = true;
+    };
+
+    for (const p of points) {
+      const isSelected = p.entry.band === selected;
+      const g = svgNode("g", {
+        class: "age-node" + (isSelected ? " is-selected" : ""),
+        tabindex: "0",
+        role: "button",
+        "aria-pressed": String(isSelected),
+        "aria-label": bandText(p.entry) + ": " + formatCount(p.entry.total) + " open cases",
+      });
+
+      const dot = svgNode("circle", {
+        cx: p.x.toFixed(1),
+        cy: p.y.toFixed(1),
+        r: isSelected ? "4.5" : "3.5",
+        class: "age-point",
+      });
+
+      const hit = svgNode("circle", {
+        cx: p.x.toFixed(1),
+        cy: p.y.toFixed(1),
+        r: "16",
+        class: "age-hit",
+      });
+
+      const countLabel = svgNode("text", {
+        x: p.x.toFixed(1),
+        y: Math.max(12, p.y - 10).toFixed(1),
+        "text-anchor": "middle",
+        class: "age-count",
+      }, formatCount(p.entry.total));
+
+      const axisLabel = svgNode("text", {
+        x: p.x.toFixed(1),
+        y: String(floor + 19),
+        "text-anchor": "middle",
+        class: "age-axis",
+      }, bandText(p.entry));
+
+      g.append(countLabel, dot, hit, axisLabel);
+      g.addEventListener("click", () => onPick(p.entry.band));
+      g.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          onPick(p.entry.band);
+        }
+      });
+      g.addEventListener("mouseenter", () => showTip(p));
+      g.addEventListener("mouseleave", hideTip);
+      g.addEventListener("focus", () => showTip(p));
+      g.addEventListener("blur", hideTip);
+
+      chart.append(g);
+    }
+
+    target.replaceChildren(chart, tip);
+  };
+
+  draw(true);
+
+  if (typeof ResizeObserver !== "undefined") {
+    if (target._ageObserver) target._ageObserver.disconnect();
+    let lastW = target.clientWidth;
+    const ro = new ResizeObserver(() => {
+      const nextW = target.clientWidth;
+      if (nextW > 0 && Math.abs(nextW - lastW) > 8) {
+        const firstVisible = lastW === 0;
+        lastW = nextW;
+        draw(firstVisible);
       }
     });
-    chart.append(
-      bar,
-      svgNode("text", {x, y: floor + 20, class: "age-axis"}, bandText(entry)),
-      svgNode("text", {x, y: floor + 38, class: "age-count"}, formatCount(entry.total) + " open"),
-    );
-  });
-
-  chart.append(svgNode("line", {
-    x1: left, x2: width - right, y1: floor, y2: floor, class: "age-rule",
-  }));
-  target.replaceChildren(chart);
+    ro.observe(target);
+    target._ageObserver = ro;
+  }
 }
 
 function bandText(entry) {

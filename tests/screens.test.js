@@ -145,7 +145,7 @@ test("five number cards: open, closed on the reference day, median age, desk fig
   assert.equal(insights.pastDue, 43, "past due computed from the problem type");
   assert.equal(insights.noOwner, null);
   assert.equal(byAge.reduce((sum, band) => sum + band.total, 0), insights.open);
-  for (const id of ["kpi-open", "kpi-past-due", "kpi-no-owner", "kpi-closed", "kpi-age"]) {
+  for (const id of ["kpi-open", "kpi-past-due", "kpi-closed", "kpi-age"]) {
     assert.ok(html.includes('id="' + id + '"'), "the page has card " + id);
   }
   assert.ok(html.includes('id="queue-body"'), "the work queue panel exists");

@@ -1,0 +1,97 @@
+/* citizen-polish.css — load AFTER citizen.css. Delete this file to revert everything. */
+
+/* 1. One shared left edge for heading, stats, card titles and rows */
+.citizen-stat,
+.citizen-stat:first-child,
+.citizen-card { padding-inline: 0; }
+
+/* 2. Sidebar: clear active state, comfortable hit areas */
+.citizen-nav { gap: 4px; }
+.citizen-nav button {
+  position: relative;
+  padding: 10px 14px;
+  border-radius: 9px;
+  transition: background .15s ease, color .15s ease;
+}
+.citizen-nav button:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); color: var(--ink); font-weight: 500; }
+.citizen-nav button.is-active { background: color-mix(in srgb, var(--ink) 9%, transparent); color: var(--ink); font-weight: 700; }
+.citizen-nav button.is-active::before {
+  content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 3px;
+  border-radius: 3px; background: var(--orange);
+}
+.citizen-nav button:focus-visible,
+.citizen-row[data-reference]:focus-visible { outline: 2px solid var(--orange); outline-offset: 2px; }
+
+/* 3. Stat tiles */
+.citizen-stats { gap: 16px; }
+.citizen-stat {
+  --dot: var(--muted);
+  padding: 18px 20px;
+  border: 1px solid var(--rule);
+  background: var(--panel);
+  border-radius: 14px;
+}
+.citizen-stat:nth-child(2) { --dot: #3b82f6; }
+.citizen-stat:nth-child(3) { --dot: #f59e0b; }
+.citizen-stat:nth-child(4) { --dot: #22c55e; }
+.citizen-stat span { display: flex; align-items: center; gap: 8px; font-weight: 600; }
+.citizen-stat span::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: var(--dot); flex: 0 0 auto; }
+.citizen-stat strong { margin-top: 12px; }
+
+/* 4. Lists become a bordered panel with tidy rows */
+.citizen-list {
+  border: 1px solid var(--rule);
+  border-radius: 14px;
+  background: var(--panel);
+  overflow: hidden;
+}
+.citizen-list:empty { display: none; }
+.citizen-row { padding: 14px 18px; align-items: center; transition: background .15s ease; }
+.citizen-row:last-child { border-bottom: 0; }
+.citizen-row[data-reference]:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.citizen-row strong { font-variant-numeric: tabular-nums; }
+.citizen-row[data-reference]::after { content: "›"; color: var(--muted); font-size: 22px; line-height: 1; margin-left: -4px; }
+.citizen-row > span:first-child { min-width: 0; flex: 1 1 auto; }
+.citizen-row small { overflow-wrap: anywhere; }
+.citizen-empty { text-align: center; padding: 36px 18px; margin: 0; }
+
+/* 5. Status pills (colour comes from data-status set in citizen.js) */
+.citizen-status {
+  --c: var(--muted);
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 11px; border-radius: 999px;
+  font-size: 11px; font-weight: 750; letter-spacing: .06em; text-transform: uppercase;
+  color: color-mix(in srgb, var(--c) 72%, var(--ink));
+  background: color-mix(in srgb, var(--c) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--c) 30%, transparent);
+}
+.citizen-status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--c); }
+.citizen-status[data-status="SUBMITTED"] { --c: #3b82f6; }
+.citizen-status[data-status="IN_PROGRESS"] { --c: #f59e0b; }
+.citizen-status[data-status^="RESOLVED"] { --c: #22c55e; }
+.citizen-status[data-status="REJECTED"],
+.citizen-status[data-status="DISPUTED"] { --c: #ef4444; }
+
+/* 6. Section spacing */
+.citizen-card h2 { margin-bottom: 14px; }
+
+/* 7. Phones */
+@media (max-width: 720px) {
+  .citizen-stats { gap: 12px; margin-bottom: 40px; }
+  .citizen-stat { padding: 14px 16px; }
+  .citizen-stat strong { font-size: 34px; margin-top: 8px; }
+  .citizen-nav { gap: 6px; }
+  .citizen-nav button { padding: 9px 12px; }
+  .citizen-nav button.is-active::before { display: none; }
+  .citizen-row { padding: 14px; }
+}
+
+.citizen-filter-bar { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 16px; }
+.citizen-filter-bar input { flex: 1 1 220px; min-width: 0; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); border-radius: 9px; padding: 10px 12px; font: inherit; }
+.citizen-filter-bar select { min-width: 170px; border: 1px solid var(--rule); background: var(--panel); color: var(--ink); border-radius: 9px; padding: 10px 12px; font: inherit; }
+.citizen-resolution-banner { padding: 10px 14px; border-radius: 10px; border: 1px solid var(--rule); background: color-mix(in srgb, var(--orange) 12%, transparent); color: var(--ink); font-weight: 600; margin: 10px 0; }
+.citizen-resolution-banner.is-resolved { border-color: rgba(34, 197, 94, .35); background: rgba(34, 197, 94, .12); }
+.citizen-evidence-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; margin: 14px 0; }
+.citizen-evidence-card { margin: 0; border: 1px solid var(--rule); border-radius: 10px; padding: 8px; background: var(--bg); }
+.citizen-evidence-card img { width: 100%; height: 145px; object-fit: cover; border-radius: 6px; display: block; }
+.citizen-evidence-card figcaption { margin-top: 6px; font-size: 11px; color: var(--muted); }

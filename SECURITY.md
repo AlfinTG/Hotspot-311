@@ -17,11 +17,11 @@ Tests: `tests/security.test.js`.
 
 ## What this app does not have
 
-- **No sign in.** Anyone who opens the link can read the page. Writes need the server, but there is no person behind a write. For a demo that is honest; for a city it is not enough.
-- **No audit log of who changed what.** Each case keeps its own history, but not who a person was.
+- **V2 sign-in foundation.** Citizen accounts use bcrypt hashes; server-side sessions are opaque and hashed at rest, delivered in HttpOnly cookies, rotated at sign-in, and revoked at logout or password reset. State-changing V2 routes require a CSRF token. Existing dashboard endpoints remain in their legacy compatibility state until their government replacements are introduced.
+- **Security audit trail.** Authentication events are recorded with the actor where known, outcome, request identifier, and a hashed network address. Passwords, session tokens, reset tokens, and request bodies are not logged.
 - **No encrypted backups.** Data lives in one Neon database.
-- **No email or SMS verification** of a citizen complaint.
-- **No per-user limits.** The write limit is per address.
+- **Email delivery needs deployment configuration.** Verification and reset tokens are implemented, but actual delivery requires the configured email delivery service.
+- **Limits are process-local.** Login and write throttles are in memory; production should enforce shared, infrastructure-level limits as well.
 
 ## What a real city would add before launch
 

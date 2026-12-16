@@ -10,9 +10,11 @@ import {PAGES, PAGE_LABELS, parseHash, hashFor} from "../router.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 
 test("PART B every page has an address", () => {
-  assert.deepEqual(PAGES, ["home", "overview", "cases", "queue", "map", "reports", "submit", "supervisor", "about"]);
+  assert.deepEqual(PAGES, ["home", "overview", "cases", "queue", "map", "reports", "workforce", "submit", "track", "about"]);
   for (const page of PAGES) assert.ok(PAGE_LABELS[page]);
   assert.equal(parseHash("#/queue").page, "queue");
+  assert.equal(parseHash("#/workforce").page, "workforce");
+  assert.equal(parseHash("#/track").page, "track");
   assert.equal(parseHash("#/about").page, "about");
   assert.equal(parseHash("").page, "home");
   assert.equal(parseHash("#/nope").page, "overview");
@@ -40,12 +42,14 @@ test("PART B the address is built from the page and the filters", () => {
   assert.equal(parseHash("#/map?q=leak").filter.q, "leak");
 });
 
-test("PART B every page has a view and a rail link", async () => {
+test("PART B every page has a view and rail links match navbar", async () => {
   const page = await fs.readFile(path.resolve(here, "../index.html"), "utf8");
   for (const id of PAGES) assert.ok(page.includes('id="view-' + id + '"'), "the page has " + id);
-  for (const name of PAGES) {
+  for (const name of ["cases", "queue", "map", "reports", "workforce", "submit", "track", "about"]) {
     assert.ok(page.includes('data-page="' + name + '"'), "the rail has " + name);
   }
+  assert.ok(!page.includes('data-page="home"'), "home is not in the rail");
+  assert.ok(!page.includes('data-page="overview"'), "overview is not in the rail");
   assert.ok(page.includes("id=\"cases-body\""));
   assert.ok(page.includes("id=\"queue-page-body\""));
   assert.ok(page.includes("id=\"map-numbers-list\""));

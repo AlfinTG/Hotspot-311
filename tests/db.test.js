@@ -26,6 +26,7 @@ const sample = readRequests(csvText).map(row => normalizeCase(row, "sample"));
 const localCity = buildSummary(sample, {});
 
 let pgServer = null;
+let pgDir = "";
 let httpServer = null;
 let base = "";
 
@@ -49,13 +50,13 @@ const patch = (pathname, payload) => call(pathname, {
 before(async () => {
   if (!EmbeddedPostgres) return;
   const port = 57000 + Math.floor(Math.random() * 500);
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "hotspot311-pg-"));
+  pgDir = await fs.mkdtemp(path.join(os.tmpdir(), "hotspot311-pg-"));
   pgServer = new EmbeddedPostgres({
-    databaseDir: directory,
+    databaseDir: pgDir,
     user: "postgres",
     password: "postgres",
     port,
-    persistent: false,
+    persistent: true,
   });
   await pgServer.initialise();
   await pgServer.start();
@@ -78,6 +79,7 @@ after(async () => {
   const {closePool} = await import("../server/db.js");
   await closePool();
   if (pgServer) await pgServer.stop();
+  if (pgDir) await fs.rm(pgDir, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}).catch(() => {});
 });
 
 test("C1 one service serves the page and the API", {skip}, async () => {

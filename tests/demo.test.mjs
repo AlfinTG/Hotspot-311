@@ -11,7 +11,7 @@ const geo = fs.readFileSync(new URL("../map/geospatial.js", import.meta.url), "u
 
 test("demo: basemap no longer uses blocked OSM tiles and fails soft", () => {
   assert.equal(geo.includes("tile.openstreetmap.org"), false);
-  assert.match(geo, /basemaps\.cartocdn\.com/);
+  assert.match(geo, /openstreetmap\.fr\/hot/);
   assert.match(geo, /Basemap unavailable\. The areas below are drawn from the case data\./);
   assert.match(geo, /3000/);
 });

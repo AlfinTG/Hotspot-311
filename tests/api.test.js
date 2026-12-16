@@ -23,8 +23,8 @@ test("page loads from the sample with no server database (P1 to P7 regions)", as
   const response = await fetch(base + "/");
   assert.equal(response.status, 200);
   const page = await response.text();
-  for (const id of ["answer", "filter-borough", "filter-problem", "filter-status",
-    "borough-list", "problem-list", "map", "age-chart", "queue-body", "kpi-open",
+  for (const id of ["ask-panel", "filter-borough", "filter-problem", "filter-status",
+    "borough-chart", "problem-chart", "map", "age-chart", "queue-body", "kpi-open",
     "drill", "desk", "live-button"]) {
     assert.ok(page.includes('id="' + id + '"'), "the page has " + id);
   }

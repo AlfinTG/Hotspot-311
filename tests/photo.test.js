@@ -16,6 +16,7 @@ const skip = EmbeddedPostgres ? false : "embedded-postgres is not installed. Run
 const PNG_B64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2foAAAAASUVORK5CYII=";
 
 let pgServer = null;
+let pgDir = "";
 let httpServer = null;
 let base = "";
 
@@ -28,8 +29,8 @@ async function call(pathname, options) {
 before(async () => {
   if (!EmbeddedPostgres) return;
   const port = 57100 + Math.floor(Math.random() * 500);
-  const directory = await fs.mkdtemp(path.join(os.tmpdir(), "hotspot311-photo-"));
-  pgServer = new EmbeddedPostgres({databaseDir: directory, user: "postgres", password: "postgres", port, persistent: false});
+  pgDir = await fs.mkdtemp(path.join(os.tmpdir(), "hotspot311-photo-"));
+  pgServer = new EmbeddedPostgres({databaseDir: pgDir, user: "postgres", password: "postgres", port, persistent: true});
   await pgServer.initialise();
   await pgServer.start();
   await pgServer.createDatabase("hotspot");
@@ -53,6 +54,7 @@ after(async () => {
   await closePool();
   if (globalThis.__originalCsv) await fs.writeFile(globalThis.__dataFile, globalThis.__originalCsv, "utf8");
   if (pgServer) await pgServer.stop();
+  if (pgDir) await fs.rm(pgDir, {recursive: true, force: true, maxRetries: 5, retryDelay: 200}).catch(() => {});
 });
 
 test("photo no-key path returns fallback", {skip}, async () => {

@@ -1,15 +1,15 @@
 // The page controller. Plain browser JavaScript, no build step.
 import {readRequests} from "./csv.js";
 import {normalizeCase, formatDay, formatDateTime, isOpen, median} from "./normalize.js";
-import {answerFor, ageReference, buildSummary, cleanFilter, filterCases, ownerRows} from "./summary.js";
+import {answerFor, ageReference, buildSummary, cleanFilter, filterCases} from "./summary.js";
 import {
-  formatCount, prettyName, renderAgeBands, renderBoroughs, renderMap, renderProblems,
+  formatCount, prettyName, renderAgeBands, renderDonut, renderMap, renderProblemBars, renderTrendChart,
 } from "./visuals.js";
 import {fetchLive, fetchRelatedReports, LIVE_TIMEOUT_MS} from "./live.js";
 import {readIndia} from "./india.js";
 import {getCityProfile, resolveCityByQuery} from "./map/cities.js";
-import {createGeoMap} from "./map/geospatial.js";
-import {buildDepartmentFeatures} from "./map/intelligence.js";
+import {createGeoMap} from "./map/geospatial.js?v=3";
+import {buildDepartmentFeatures, extractComplaintFeatures} from "./map/intelligence.js";
 import {repeatGroups, triageCases, explainCase} from "./triage.js";
 import {buildBrief} from "./brief.js";
 import {englishFor} from "./i18n.js";
@@ -19,7 +19,17 @@ import {PAGES, PAGE_LABELS, hashFor, parseHash} from "./router.js";
 
 const $ = id => document.getElementById(id);
 const PAGE = 200;
-const ROSTER = ["Alfin Tom George", "Arijit", "Desk officer", "Field crew A", "Field crew B"];
+const ROSTER = [
+  "Alfin Tom George",
+  "Arijit",
+  "Desk officer",
+  "Field crew A",
+  "Field crew B",
+  "Contractor — Roadworks",
+  "Contractor — Electrical",
+  "Contractor — Water & Sewer",
+  "Contractor — Sanitation",
+];
 
 const state = {
   cases: [],
@@ -34,9 +44,10 @@ const state = {
   deskKey: null,
   deskNote: null,
   showAllProblems: false,
+  trendGranularity: "daily",
   geoMetric: "total",
   geoLayers: new Set(["zones", "concentration", "departments"]),
-  theme: "dark",
+  theme: "light",
   customCity: null,
   askRows: null,
   page: "home",
@@ -44,6 +55,11 @@ const state = {
   casesLimit: 50,
 };
 let geoMap = null;
+let askRequestId = 0;
+const submittedPhotos = new Map();
+const demoWorkItems = new Map();
+const demoHistory = new Map();
+let demoWorkIdSeq = 1;
 
 const number = value => Number(value || 0).toLocaleString("en-US");
 const dayShort = new Intl.DateTimeFormat("en-GB", {
@@ -60,6 +76,20 @@ function setNotice(text, warning = false) {
   const line = $("notice");
   line.textContent = text || "";
   line.classList.toggle("is-warning", Boolean(warning) && Boolean(text));
+}
+
+function setThemeIcon(button, theme) {
+  if (!button) return;
+  const switchToDark = theme === "light";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  for (const [name, value] of [["viewBox", "0 0 24 24"], ["width", "17"], ["height", "17"], ["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"], ["aria-hidden", "true"]]) svg.setAttribute(name, value);
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", switchToDark ? "M20.5 14.2A8.2 8.2 0 0 1 9.8 3.5 8.2 8.2 0 1 0 20.5 14.2Z" : "M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6 7 7M17 17l1.4 1.4M18.4 5.6 17 7M7 17l-1.4 1.4M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0Z");
+  svg.append(path);
+  button.replaceChildren(svg);
+  const label = switchToDark ? "Switch to dark theme" : "Switch to light theme";
+  button.setAttribute("aria-label", label);
+  button.title = label;
 }
 
 function filterParams(extra = {}) {
@@ -90,6 +120,8 @@ function writeUrl() {
 function applyRoute() {
   const route = parseHash(location.hash);
   state.page = PAGES.includes(route.page) ? route.page : "overview";
+  document.documentElement.classList.remove("is-landing-boot");
+  document.body.classList.toggle("is-landing", state.page === "home");
   for (const page of PAGES) {
     const view = $("view-" + page);
     if (view) view.hidden = page !== state.page;
@@ -100,7 +132,7 @@ function applyRoute() {
     if (on) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
-  $("crumb-view").textContent = PAGE_LABELS[state.page];
+  if ($("crumb-view")) $("crumb-view").textContent = PAGE_LABELS[state.page];
   document.title = "Hotspot 311 — " + PAGE_LABELS[state.page];
 
   const view = $("view-" + state.page);
@@ -108,17 +140,21 @@ function applyRoute() {
   (toolsSlot || $("tools-home")).append($("page-tools"));
 
   const mapSlot = view.querySelector('[data-slot="map"]');
-  if (mapSlot) mapSlot.append($("map-panel"));
+  if (mapSlot) {
+    mapSlot.append($("map-panel"));
+    requestAnimationFrame(() => { if (geoMap) geoMap.resize(); });
+  }
 
   const repeat = $("repeat-panel");
-  const showRepeat = state.page === "overview" || state.page === "queue";
+  const showRepeat = state.page === "overview";
   repeat.hidden = !showRepeat;
   const slot = showRepeat ? view.querySelector('[data-slot="repeat"]') : null;
   if (slot) slot.append(repeat);
 
   if (state.page === "submit") {
     try { if (window.ensureSubmitMap) window.ensureSubmitMap(); } catch (e) {}
-    try { populateSubmitAreas(); } catch (e) {}
+    try { if (window.populateSubmitAreas) window.populateSubmitAreas(); } catch (e) {}
+    try { if (window.populateSubmitTypes) window.populateSubmitTypes(); } catch (e) {}
   }
   paintPageBlocks();
 }
@@ -126,10 +162,9 @@ function applyRoute() {
 function paintPageBlocks() {
   const summary = state.summary || buildSummary(state.cases, state.filter);
   paintCases(summary);
-  paintSupervisorCases(summary);
   paintQueuePage(summary);
   paintMapNumbers(summary);
-  paintSupervisor();
+  paintWorkforce(summary);
 }
 
 function triageMap(summary = state.summary) {
@@ -159,7 +194,7 @@ function paintCases(summary) {
   if (!rows.length) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 6;
+    cell.colSpan = 7;
     cell.className = "no-data";
     cell.textContent = "No cases match this view. Clear a filter to see the city again.";
     row.append(cell);
@@ -167,44 +202,6 @@ function paintCases(summary) {
   }
   $("cases-meta").textContent = number(Math.min(state.casesLimit, rows.length)) + " of " + number(rows.length) + " cases";
   $("cases-more").hidden = rows.length <= state.casesLimit;
-}
-
-function paintSupervisorCases(summary) {
-  const body = $("supervisor-cases-body");
-  if (!body) return;
-  let rows = filterCases(state.cases, state.filter);
-  body.replaceChildren();
-  for (const item of rows.slice(0, 40)) {
-    const tr = document.createElement("tr");
-    const key = document.createElement("td");
-    const link = document.createElement("button");
-    link.type = "button";
-    link.className = "link-button";
-    link.textContent = item.key;
-    link.addEventListener("click", () => openCase(item.key));
-    key.append(link);
-    const prob = document.createElement("td");
-    prob.textContent = item.problem;
-    const ward = document.createElement("td");
-    ward.textContent = item.borough;
-    const status = document.createElement("td");
-    status.textContent = item.status;
-    const prio = document.createElement("td");
-    prio.textContent = item.priority || "";
-    tr.append(key, prob, ward, status, prio);
-    body.append(tr);
-  }
-  if (!rows.length) {
-    const tr = document.createElement("tr");
-    const cell = document.createElement("td");
-    cell.colSpan = 5;
-    cell.className = "no-data";
-    cell.textContent = "No cases match this view.";
-    tr.append(cell);
-    body.append(tr);
-  }
-  const meta = $("supervisor-cases-meta");
-  if (meta) meta.textContent = number(Math.min(40, rows.length)) + " of " + number(rows.length) + " cases";
 }
 
 function paintQueuePage(summary) {
@@ -249,112 +246,6 @@ function paintMapNumbers(summary) {
   $("map-numbers-meta").textContent = wards.length + " wards · " + number(summary.totals.open) + " open";
 }
 
-function paintSupervisor() {
-  const headline = $("supervisor-headline");
-  if (headline) {
-    const open = state.cases.filter(isOpen).length;
-    const past = state.cases.filter(item => !isOpen(item) ? false : true).length;
-    const noOwner = state.queue.filter(row => !(row.owner || "").trim()).length;
-    headline.textContent = number(open) + " open · " + number(state.queue.filter(r=>r.pastDue).length) + " past due · " + number(noOwner) + " need an owner";
-  }
-  const body = $("supervisor-body");
-  const line = $("supervisor-line");
-  const chart = $("supervisor-chart");
-  if (!body) return;
-
-  const openCases = state.cases.filter(isOpen);
-  const asOf = state.summary && state.summary.asOf ? Date.parse(state.summary.asOf) : null;
-  const rows = ownerRows(state.cases, state.queue, asOf);
-
-  body.replaceChildren();
-  for (const row of rows) {
-    const tr = document.createElement("tr");
-    const ownerCell = document.createElement("td");
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "link-button";
-    button.textContent = row.owner;
-    button.addEventListener("click", () => {
-      state.filter = cleanFilter({...state.filter, status: "open", owner: row.owner === "No owner" ? "none" : row.owner});
-      state.page = "cases";
-      location.hash = hashFor("cases", state.filter);
-      applyRoute();
-    });
-    ownerCell.append(button);
-    const openCell = document.createElement("td");
-    openCell.textContent = number(row.open);
-    const pastCell = document.createElement("td");
-    pastCell.textContent = number(row.pastDue);
-    if (row.pastDue) pastCell.className = "past-flag";
-    const medianCell = document.createElement("td");
-    medianCell.textContent = row.medianAge.toFixed(1) + " d";
-    const oldestCell = document.createElement("td");
-    oldestCell.textContent = row.oldestDays + " d";
-    tr.append(ownerCell, openCell, pastCell, medianCell, oldestCell);
-    body.append(tr);
-  }
-  if (!rows.length) {
-    const tr = document.createElement("tr");
-    const cell = document.createElement("td");
-    cell.colSpan = 5;
-    cell.className = "no-data";
-    cell.textContent = "No open cases in this view.";
-    tr.append(cell);
-    body.append(tr);
-  }
-
-  const totalOpen = openCases.length;
-  const behind = rows.filter(row => row.pastDue > 0).length;
-  const totalPast = rows.reduce((sum, row) => sum + row.pastDue, 0);
-  const oldestDays = rows.reduce((max, row) => Math.max(max, row.oldestDays), 0);
-  if ($("supervisor-meta")) $("supervisor-meta").textContent = rows.length + " owners · " + number(totalOpen) + " open";
-  if (line) line.textContent = behind + " owner" + (behind === 1 ? "" : "s") + " are behind, " + number(totalPast) + " cases past due, oldest " + oldestDays + " days.";
-  if ($("supervisor-chart-meta")) $("supervisor-chart-meta").textContent = rows.length + " owners";
-
-  if (chart) {
-    const NS = "http://www.w3.org/2000/svg";
-    const width = 420, height = 190, left = 8, right = 8, top = 28, floor = 140, gap = 12;
-    const max = Math.max(1, ...rows.map(row => row.open));
-    const slot = (width - left - right - gap * (rows.length - 1)) / Math.max(1, rows.length);
-    const svg = document.createElementNS(NS, "svg");
-    svg.setAttribute("viewBox", "0 0 " + width + " " + height);
-    svg.setAttribute("role", "group");
-    svg.setAttribute("aria-label", "Open cases per owner");
-    rows.forEach((row, index) => {
-      const x = left + index * (slot + gap);
-      const barHeight = Math.max(2, (floor - top) * row.open / max);
-      const rect = document.createElementNS(NS, "rect");
-      rect.setAttribute("x", x);
-      rect.setAttribute("y", floor - barHeight);
-      rect.setAttribute("width", slot);
-      rect.setAttribute("height", barHeight);
-      rect.setAttribute("rx", "3");
-      rect.setAttribute("class", "age-bar");
-      svg.appendChild(rect);
-      const t1 = document.createElementNS(NS, "text");
-      t1.setAttribute("x", x);
-      t1.setAttribute("y", floor + 20);
-      t1.setAttribute("class", "age-axis");
-      t1.textContent = row.owner.length > 10 ? row.owner.slice(0, 9) + "…" : row.owner;
-      svg.appendChild(t1);
-      const t2 = document.createElementNS(NS, "text");
-      t2.setAttribute("x", x);
-      t2.setAttribute("y", floor + 38);
-      t2.setAttribute("class", "age-count");
-      t2.textContent = row.open + " open";
-      svg.appendChild(t2);
-    });
-    const rule = document.createElementNS(NS, "line");
-    rule.setAttribute("x1", left);
-    rule.setAttribute("x2", width - right);
-    rule.setAttribute("y1", floor);
-    rule.setAttribute("y2", floor);
-    rule.setAttribute("class", "age-rule");
-    svg.appendChild(rule);
-    chart.replaceChildren(svg);
-  }
-}
-
 let toastTimer = null;
 function toast(text) {
   const line = $("toast");
@@ -370,8 +261,9 @@ function applyTheme(theme) {
   state.theme = next;
   document.documentElement.dataset.theme = next;
   try { localStorage.setItem("hotspot-theme", next); } catch { /* private mode */ }
-  const button = $("theme-toggle");
-  if (button) button.textContent = next === "light" ? "Dark" : "Light";
+  const label = next === "light" ? "Dark" : "Light";
+  if ($("theme-toggle")) $("theme-toggle").textContent = label;
+  if ($("landing-theme-toggle")) $("landing-theme-toggle").textContent = label;
   if (state.summary && geoMap) paintMap(state.summary);
 }
 
@@ -427,29 +319,25 @@ function localQueue() {
     }));
 }
 
-function setCases(cases, source, label) {
+function setCases(cases, source, label, {preserveFilter = false} = {}) {
   state.cases = cases;
   state.source = source;
-  state.filter = cleanFilter({status: state.filter.status});
+  if (!preserveFilter) state.filter = cleanFilter({status: state.filter.status});
   state.drill = null;
   state.deskKey = null;
   state.showAllProblems = false;
   $("source-name")?.replaceChildren(label);
-  $("crumb-view").textContent = source === "live" ? "Live feed" : "City Overview";
+  if ($("crumb-view")) $("crumb-view").textContent = source === "live" ? "Live feed" : (PAGE_LABELS[state.page] || "City Overview");
   $("dataset-note").hidden = source !== "india";
   $("india-button").textContent = source === "india" ? "Back to New York" : "Load Indian sample";
   const count = (state.cases || []).length;
-  $("foot-source").textContent = source === "india"
-    ? "Sample: " + count + " requests for the fictional city of Nagar. Not real city data."
-    : source === "live"
-      ? "Live: " + count + " requests from NYC Open Data."
-      : source === "upload"
-        ? "Your file: " + label + "."
-        : "Sample: " + count + " requests from NYC Open Data, 4 to 30 August 2026.";
+  const sourceFooter = $("foot-source");
+  if (sourceFooter) sourceFooter.textContent = "";
   if ($("live-button")) $("live-button").textContent = source === "live" ? "Back to sample" : "Live feed";
   hideDrill();
   $("desk").hidden = true;
   fillSelects();
+  try { if (window.populateSubmitAreas) window.populateSubmitAreas(); } catch (e) {}
   state.summary = buildSummary(state.cases, state.filter);
   state.queue = localQueue();
   render();
@@ -469,14 +357,14 @@ async function loadIndia() {
     if (!cases.length) throw new Error("The Indian sample has no readable rows.");
     state.server = false;
     setCases(cases, "india", "Indian sample");
-    $("crumb-view").textContent = "Nagar · City Overview";
+    if ($("crumb-view")) $("crumb-view").textContent = "Nagar · City Overview";
     setNotice("Sample data — fictional city of Nagar. 400 requests across 12 wards.");
   } catch (error) {
     setNotice(error.message, true);
   }
 }
 
-async function loadSample() {
+async function loadSample(options = {}) {
   const response = await fetch("data/requests.csv", {signal: abortAfter(10000)});
   if (!response.ok) throw new Error("Could not open the sample file.");
   const text = await response.text();
@@ -485,7 +373,7 @@ async function loadSample() {
     .filter(item => item.key && item.opened !== null);
   if (!cases.length) throw new Error("The sample file has no readable rows.");
   state.sampleCases = cases;
-  setCases(cases, "sample", "Sample file");
+  setCases(cases, "sample", "Sample file", options);
 }
 
 async function fetchJson(path, milliseconds = 8000) {
@@ -522,7 +410,7 @@ async function checkServer() {
       return;
     }
     render();
-    setNotice("Counts and the work queue come from the database.");
+    setNotice("");
   } catch {
     state.server = false;
     state.summary = buildSummary(state.cases, state.filter);
@@ -565,14 +453,14 @@ function render() {
   paintBoroughs(summary);
   paintProblems(summary);
   paintAge(summary);
+  paintReportMetrics(summary);
+  paintTrends(summary);
   paintRepeat(summary);
   paintControls(summary);
   paintShowing(summary);
   paintCases(summary);
-  paintSupervisorCases(summary);
   paintQueuePage(summary);
   paintMapNumbers(summary);
-  paintSupervisor();
   document.querySelector("main")?.classList.remove("is-loading");
 }
 
@@ -586,6 +474,7 @@ function paintShowing(summary) {
 }
 
 function paintAnswer(summary) {
+  if (!$("answer") || !$("answer-detail")) return;
   const answer = answerFor(summary, state.filter);
   $("answer").textContent = answer.lead;
   $("answer-detail").textContent = answer.detail;
@@ -602,7 +491,7 @@ function formatAge(days) {
 }
 
 function paintKpis(summary) {
-  const {open, closedOnReference, medianAgeDays, pastDue, noOwner} = summary.insights;
+  const {open, closedOnReference, medianAgeDays, pastDue} = summary.insights;
   const reference = referenceShort(summary);
   $("value-open").textContent = number(open);
   $("hint-open").textContent = number(summary.totals.total) + " rows in view";
@@ -610,10 +499,6 @@ function paintKpis(summary) {
   $("value-past").textContent = pastDue === null ? "—" : number(pastDue);
   $("hint-past").textContent = pastDue === null ? "Desk offline" : "due before " + reference;
   $("kpi-past-due").classList.toggle("is-idle", pastDue === null);
-
-  $("value-owner").textContent = noOwner === null ? "—" : number(noOwner);
-  $("hint-owner").textContent = noOwner === null ? "Desk offline" : "of " + number(open) + " open cases";
-  $("kpi-no-owner").classList.toggle("is-idle", noOwner === null);
 
   const dataReference = ageReference(state.cases);
   $("value-closed").textContent = number(closedOnReference);
@@ -634,6 +519,7 @@ function paintMap(summary) {
   const asOf = summary.asOf ? Date.parse(summary.asOf) : Date.now();
   const visibleCases = filterCases(state.cases, state.filter, {asOf});
   const departmentsGeoJson = buildDepartmentFeatures(cityProfile, visibleCases, asOf);
+  const complaintsGeoJson = extractComplaintFeatures(visibleCases, asOf).geojson;
 
   if (!geoMap) {
     geoMap = createGeoMap($("map"), {
@@ -643,6 +529,7 @@ function paintMap(summary) {
         $("search").value = deptId;
         refresh({drill: true});
       },
+      onPickComplaint: key => openCase(key),
     });
   }
 
@@ -654,6 +541,7 @@ function paintMap(summary) {
     metric: state.geoMetric,
     layers: state.geoLayers,
     departmentsGeoJson,
+    complaintsGeoJson,
     theme: state.theme,
   });
 
@@ -817,32 +705,24 @@ function paintRepeat(summary) {
 }
 
 function paintBoroughs(summary) {
-  renderBoroughs($("borough-list"), summary.byBorough.filter(entry => entry.borough !== "Unknown"), {
+  renderDonut($("borough-chart"), summary.byBorough, {
     selected: state.filter.borough,
-    measure: "open",
     onPick: pickBorough,
   });
   $("borough-meta").textContent = number(summary.totals.open) + " open";
-  const named = summary.byBorough.filter(entry => entry.borough !== "Unknown");
-  const lead = named[0];
-  $("borough-hint").textContent = lead && summary.totals.open
-    ? lead.borough + " holds " + Math.round(lead.open / summary.totals.open * 100) +
-      "% of the open cases in this view."
-    : "No open cases in this view.";
 }
 
 function paintProblems(summary) {
   const all = summary.byProblem;
-  const shown = state.showAllProblems ? all : all.slice(0, 10);
-  renderProblems($("problem-list"), shown, {
+  const shown = state.showAllProblems ? all : all.slice(0, 6);
+  renderProblemBars($("problem-chart"), shown, {
     selected: state.filter.problem,
-    measure: "open",
     onPick: pickProblem,
   });
   $("problem-meta").textContent = shown.length + " of " + all.length + " · " + number(summary.totals.open) + " open";
   const button = $("show-all-problems");
-  button.hidden = all.length <= 10;
-  button.textContent = state.showAllProblems ? "Show the top ten" : "Show all " + all.length + " problem types";
+  button.hidden = all.length <= 6;
+  button.textContent = state.showAllProblems ? "Show top 6" : "View all " + all.length;
 }
 
 function paintAge(summary) {
@@ -853,6 +733,146 @@ function paintAge(summary) {
   const total = summary.byAge.reduce((sum, entry) => sum + entry.total, 0);
   $("age-meta").textContent = number(total) + " open";
   $("age-hint").textContent = "Ages run to " + referenceShort(summary) + ", the newest row in the file.";
+}
+
+function paintReportMetrics(summary) {
+  const borough = summary.byBorough.find(entry => entry.open > 0) || null;
+  const problem = summary.byProblem.find(entry => entry.open > 0) || null;
+  $("report-open-total").textContent = number(summary.totals.open);
+  $("report-top-borough").textContent = borough ? borough.borough || "Unknown" : "—";
+  $("report-top-borough-detail").textContent = borough ? number(borough.open) + " open" : "No open complaints";
+  $("report-top-problem").textContent = problem ? prettyName(problem.problem) || "Not stated" : "—";
+  $("report-top-problem-detail").textContent = problem ? number(problem.open) + " open" : "No open complaints";
+  $("report-resolved-total").textContent = number(summary.totals.closed);
+  $("report-resolved-detail").textContent = summary.totals.total ? "of " + number(summary.totals.total) + " records in view" : "No records in view";
+  if ($("report-median-close")) {
+    const mh = summary.totals.medianCloseHours;
+    $("report-median-close").textContent = mh == null ? "—" : (mh >= 24 ? `${Math.round(mh / 24 * 10) / 10} d` : `${Math.round(mh * 10) / 10} h`);
+    $("report-median-detail").textContent = mh == null ? "No closed records in view" : `${Math.round(mh)}h median close time`;
+  }
+  const resolvedBody = $("report-resolved-body");
+  if (resolvedBody) {
+    const resolvedRows = filterCases(state.cases, {...state.filter, status: "closed"})
+      .filter(item => item.closed)
+      .sort((a, b) => (b.closed || 0) - (a.closed || 0))
+      .slice(0, 25);
+    resolvedBody.replaceChildren();
+    if (!resolvedRows.length) {
+      const tr = document.createElement("tr");
+      const td = document.createElement("td");
+      td.colSpan = 6;
+      td.className = "no-data";
+      td.textContent = "No resolved complaints in this filter view.";
+      tr.append(td);
+      resolvedBody.append(tr);
+    } else {
+      for (const item of resolvedRows) {
+        const tr = document.createElement("tr");
+        tr.className = "case-row";
+        tr.addEventListener("click", () => openCase(item.key));
+        const hours = item.opened && item.closed && item.closed >= item.opened
+          ? Math.round((item.closed - item.opened) / 360000) / 10
+          : null;
+        const respText = hours == null ? "—" : (hours >= 24 ? `${Math.round(hours / 24 * 10) / 10} d (${Math.round(hours)}h)` : `${hours} h`);
+        for (const val of [item.key, prettyName(item.problem) || "Not stated", item.borough || "Unknown", formatDay(item.opened), formatDay(item.closed), respText]) {
+          const td = document.createElement("td");
+          td.textContent = val;
+          tr.append(td);
+        }
+        resolvedBody.append(tr);
+      }
+    }
+    if ($("report-resolved-log-meta")) {
+      $("report-resolved-log-meta").textContent = `Showing ${resolvedRows.length} recent resolved cases`;
+    }
+  }
+}
+
+async function paintWorkforce(summary) {
+  const body = $("workforce-body");
+  if (!body) return;
+  let workers = [];
+  if (state.server) {
+    try {
+      const data = await fetchJson("/api/workforce");
+      workers = (data.workers || []).map(w => ({...w, isServer: true}));
+    } catch { workers = []; }
+  }
+  const byOwner = new Map();
+  for (const name of ROSTER) {
+    byOwner.set(name, {owner: name, assigned: 0, pending: 0, completed: 0, overdue: 0, hours: []});
+  }
+  for (const w of workers) {
+    byOwner.set(w.owner, {
+      owner: w.owner,
+      assigned: Number(w.assigned) || 0,
+      pending: Number(w.pending) || 0,
+      completed: Number(w.completed) || 0,
+      overdue: Number(w.overdue) || 0,
+      average_resolution_hours: w.average_resolution_hours,
+    });
+  }
+  const asOf = summary?.asOf ? Date.parse(summary.asOf) : Date.now();
+  for (const [key, list] of demoWorkItems.entries()) {
+    const item = state.cases.find(c => c.key === key);
+    for (const work of list) {
+      const entry = byOwner.get(work.owner) || {owner: work.owner, assigned: 0, pending: 0, completed: 0, overdue: 0, hours: []};
+      entry.assigned += 1;
+      if (work.state === "closed") {
+        entry.completed += 1;
+        if (work.closed_at && item?.opened) {
+          const h = Math.max(0, (Date.parse(work.closed_at) - item.opened) / 3600000);
+          entry.hours.push(h);
+        }
+      } else {
+        entry.pending += 1;
+        if (work.due && Date.parse(work.due) < asOf) entry.overdue += 1;
+      }
+      byOwner.set(work.owner, entry);
+    }
+  }
+  const rows = [...byOwner.values()].sort((a, b) => b.overdue - a.overdue || b.pending - a.pending || b.assigned - a.assigned || a.owner.localeCompare(b.owner));
+  const totals = rows.reduce((acc, r) => ({
+    assigned: acc.assigned + r.assigned,
+    pending: acc.pending + r.pending,
+    completed: acc.completed + r.completed,
+  }), {assigned: 0, pending: 0, completed: 0});
+  if ($("wf-workers")) $("wf-workers").textContent = number(rows.length);
+  if ($("wf-assigned")) $("wf-assigned").textContent = number(totals.assigned);
+  if ($("wf-pending")) $("wf-pending").textContent = number(totals.pending);
+  if ($("wf-completed")) $("wf-completed").textContent = number(totals.completed);
+  if ($("workforce-meta")) $("workforce-meta").textContent = `${rows.length} workers & contractors`;
+  body.replaceChildren();
+  for (const r of rows) {
+    const tr = document.createElement("tr");
+    const avg = r.average_resolution_hours != null
+      ? `${r.average_resolution_hours} h`
+      : r.hours?.length
+        ? `${Math.round(r.hours.reduce((s, v) => s + v, 0) / r.hours.length)} h`
+        : "—";
+    for (const val of [r.owner, number(r.assigned), number(r.pending), number(r.completed), number(r.overdue), avg]) {
+      const td = document.createElement("td");
+      td.textContent = val;
+      tr.append(td);
+    }
+    body.append(tr);
+  }
+}
+
+function paintTrends(summary) {
+  const card = $("trend-card");
+  const entries = Array.isArray(summary.byTrend) ? summary.byTrend : [];
+  const usable = entries.filter(entry => entry.day && (entry.created || entry.resolved));
+  card.hidden = usable.length < 2;
+  if (card.hidden) return;
+  renderTrendChart($("trend-chart"), usable, {
+    granularity: state.trendGranularity,
+    onGranularityChange: granularity => {
+      state.trendGranularity = granularity;
+      if (state.summary) paintTrends(state.summary);
+    },
+  });
+  $("trend-meta").textContent = state.trendGranularity === "weekly" ? "Weekly" : "Daily";
 }
 
 function paintControls(summary) {
@@ -976,7 +996,18 @@ function caseRow(item, {fromServer}) {
   const borough = document.createElement("td");
   borough.textContent = item.borough || "Unknown";
   const opened = document.createElement("td");
-  opened.textContent = formatDay(fromServer ? Date.parse(item.opened) : item.opened);
+  const openedMs = fromServer ? Date.parse(item.opened) : item.opened;
+  opened.textContent = formatDay(openedMs);
+  const daysCell = document.createElement("td");
+  const closedMs = fromServer ? (item.closed ? Date.parse(item.closed) : null) : item.closed;
+  const refMs = state.summary?.asOf ? Date.parse(state.summary.asOf) : Date.now();
+  if (openedMs && !closedMs) {
+    daysCell.textContent = `${Math.max(0, Math.round((refMs - openedMs) / 86400000))} d`;
+  } else if (openedMs && closedMs) {
+    daysCell.textContent = `${Math.max(0, Math.round((closedMs - openedMs) / 86400000))} d (closed)`;
+  } else {
+    daysCell.textContent = "—";
+  }
   const status = document.createElement("td");
   const tag = document.createElement("span");
   const openNow = fromServer ? item.closed === null : isOpen(item);
@@ -984,7 +1015,7 @@ function caseRow(item, {fromServer}) {
   tag.textContent = item.status || (openNow ? "Open" : "Closed");
   status.append(tag);
 
-  row.append(keyCell, problem, agency, borough, opened, status);
+  row.append(keyCell, problem, agency, borough, opened, daysCell, status);
   return row;
 }
 
@@ -1026,7 +1057,7 @@ function paintDrill() {
   if (!rows.length) {
     const row = document.createElement("tr");
     const cell = document.createElement("td");
-    cell.colSpan = 6;
+    cell.colSpan = 7;
     cell.className = "no-data";
     cell.textContent = "No rows match this view.";
     row.append(cell);
@@ -1085,7 +1116,8 @@ async function openCase(key) {
   state.deskNote = null;
   $("desk").hidden = false;
   $("panel-scrim").hidden = false;
-  $("desk-sub").textContent = state.server ? "Live record with history." : "Read-only from the loaded file.";
+  if ($("desk-sub")) $("desk-sub").textContent = state.server ? "Live record with history." : "Read-only from the loaded file.";
+  showDeskEmpty("Loading case details…");
   await loadDesk();
 }
 
@@ -1121,346 +1153,65 @@ function factList(pairs) {
   return dl;
 }
 
-function paintReadOnly(key) {
-  const item = state.cases.find(entry => entry.key === key);
-  const body = deskBody();
-  if (!item) {
-    showDeskEmpty("That case is not in the loaded file.");
-    return;
+function formatSourceLabel(source) {
+  const map = {
+    sample: "Sample extract (NYC 311)",
+    live: "NYC Open Data (Live)",
+    india: "Indian sample (Nagar)",
+    upload: "Uploaded CSV",
+    submitted: "Citizen submission",
+  };
+  return map[source] || source || "—";
+}
+
+function cdSection(titleText) {
+  const section = document.createElement("section");
+  section.className = "cd-section";
+  const heading = document.createElement("h3");
+  heading.className = "cd-section-title";
+  heading.textContent = titleText;
+  section.append(heading);
+  return section;
+}
+
+function cdGrid(items) {
+  const grid = document.createElement("div");
+  grid.className = "cd-grid";
+  for (const item of items) {
+    if (!item) continue;
+    const [label, value, {wide = false, extra = null} = {}] = item;
+    const cell = document.createElement("div");
+    cell.className = "cd-item" + (wide ? " is-wide" : "");
+    const dt = document.createElement("span");
+    dt.className = "cd-label";
+    dt.textContent = label;
+    const dd = document.createElement("span");
+    dd.className = "cd-value";
+    dd.textContent = value || "—";
+    if (extra) dd.append(extra);
+    cell.append(dt, dd);
+    grid.append(cell);
   }
-  const entry = panelTriage(key);
-  const peers = repeatPeers(item);
-  const wrapper = document.createElement("div");
-  wrapper.className = "desk-grid";
-  const summary = document.createElement("div");
-  summary.className = "case-summary";
-  const id = document.createElement("p");
-  id.className = "case-id";
-  id.textContent = item.key;
-  summary.append(id, factList([
-    ["Case text", item.title
-      ? item.title + (englishFor(item.title) ? "\n" + englishFor(item.title) : "")
-      : "—"],
-    ["Ward", item.borough],
-    ["Type", prettyName(item.problem)],
-    ["Created", formatDateTime(item.opened)],
-    ["Age", entry ? Math.round(entry.ageDays) + " days" : "—"],
-    ["Status", item.status],
-    ["Priority", entry ? entry.reason : "—"],
-    ["Repeat count", entry ? String(entry.repeat) : "—"],
-    ["Owner", "Unassigned"],
-    ["Due (set from the problem type)", entry ? new Date(entry.due).toISOString().slice(0, 10) : "—"],
-  ]));
+  return grid;
+}
 
-  const main = document.createElement("div");
-  main.className = "desk-main";
-  const offline = document.createElement("p");
-  offline.className = "desk-empty";
-  offline.textContent = "Read-only. Connect the database to change the owner, add a note or close the case.";
-  main.append(offline);
+function cdBadge(text, cls = "") {
+  const span = document.createElement("span");
+  span.className = "cd-badge" + (cls ? " " + cls : "");
+  span.textContent = text;
+  return span;
+}
 
-  const explainBtnRo = document.createElement("button");
-  explainBtnRo.type = "button";
-  explainBtnRo.className = "button button-ghost explain-toggle";
-  explainBtnRo.textContent = "Explain this case";
-  const explainBoxRo = document.createElement("div");
-  explainBoxRo.className = "case-explain";
-  explainBoxRo.hidden = true;
-  explainBtnRo.addEventListener("click", () => {
-    if (explainBoxRo.hidden) {
-      const lines = explainCase(item, entry, { owner: null, due: entry ? entry.due : null });
-      explainBoxRo.replaceChildren();
-      for (const line of lines) {
-        const p = document.createElement("p");
-        p.className = "explain-line";
-        const mark = document.createElement("span");
-        mark.className = "explain-mark";
-        mark.textContent = "\u2022";
-        p.append(mark, document.createTextNode(" " + line));
-        explainBoxRo.append(p);
-      }
-      explainBoxRo.hidden = false;
-      explainBtnRo.textContent = "Hide explanation";
-    } else {
-      explainBoxRo.hidden = true;
-      explainBtnRo.textContent = "Explain this case";
-    }
-  });
-  main.append(explainBtnRo, explainBoxRo);
-
+function buildRelatedSection(item, peers) {
+  const section = cdSection("Related complaints");
   if (peers.length) {
-    const section = document.createElement("section");
-    section.className = "desk-section";
-    const title = document.createElement("h3");
-    title.textContent = "Other cases in this repeat group";
-    section.append(title, factList(peers.map(peer => [
+    const sub = document.createElement("div");
+    sub.className = "cd-subblock";
+    sub.append(factList(peers.map(peer => [
       peer.key, formatDay(peer.opened) + " · " + peer.status,
     ])));
-    main.append(section);
+    section.append(sub);
   }
-
-  const section = document.createElement("section");
-  section.className = "desk-section";
-  const title = document.createElement("h3");
-  title.textContent = "History · oldest first";
-  const timeline = [["Created", formatDateTime(item.opened)]];
-  if (item.closed) timeline.push(["Closed", formatDateTime(item.closed)]);
-  section.append(title, factList(timeline));
-  main.append(section);
-
-  wrapper.append(summary, main);
-  body.append(wrapper);
-  body.append(wrapper);
-}
-
-function deskBody() {
-  return $("desk-body").replaceChildren();
-}
-
-function showDeskEmpty(message) {
-  const line = document.createElement("p");
-  line.className = "desk-empty";
-  line.textContent = message;
-  deskBody().append(line);
-}
-
-async function loadDesk() {
-  const key = state.deskKey;
-  $("desk-meta").textContent = key ? "Case " + key : "";
-  if (!key) {
-    $("desk").hidden = true;
-    return;
-  }
-  if (!state.server) {
-    paintReadOnly(key);
-    return;
-  }
-  try {
-    const payload = await fetchJson("/api/cases/" + encodeURIComponent(key));
-    paintDesk(payload);
-  } catch (error) {
-    showDeskEmpty(error.message);
-  }
-}
-
-function paintDesk(payload) {
-  const item = payload.case;
-  const workItems = payload.workItems || [];
-  const history = payload.history || [];
-  const entry = panelTriage(item.key);
-  const latestWork = workItems[workItems.length - 1] || null;
-  const body = $("desk-body");
-  body.replaceChildren();
-
-  const grid = document.createElement("div");
-  grid.className = "desk-grid";
-
-  const summary = document.createElement("div");
-  summary.className = "case-summary";
-  const id = document.createElement("p");
-  id.className = "case-id";
-  id.textContent = item.key;
-  const dl = document.createElement("dl");
-  const details = [
-    ["Problem", prettyName(item.problem)],
-    ["Borough", item.borough],
-    ["Agency", item.agency],
-    ["Opened", formatDateTime(item.opened ? Date.parse(item.opened) : null)],
-    ["Closed", item.closed ? formatDateTime(Date.parse(item.closed)) : "Still open"],
-    ["Status", item.status],
-  ];
-  for (const [label, value] of details) {
-    const dt = document.createElement("dt");
-    dt.textContent = label;
-    const dd = document.createElement("dd");
-    dd.textContent = value || "—";
-    dl.append(dt, dd);
-  }
-  const extraFacts = [
-    ["Age", entry ? Math.round(entry.ageDays) + " days" : "—"],
-    ["Priority", entry ? entry.reason : "—"],
-    ["Repeat count", entry ? String(entry.repeat) : "—"],
-    ["Owner", latestWork?.owner || "Unassigned"],
-    ["Due (set from the problem type)", latestWork?.due ? String(latestWork.due).slice(0, 10) : "—"],
-  ];
-  for (const [label, value] of extraFacts) {
-    const dt = document.createElement("dt");
-    dt.textContent = label;
-    const dd = document.createElement("dd");
-    dd.textContent = value || "—";
-    dl.append(dt, dd);
-  }
-  if (item.title) {
-    const dt = document.createElement("dt");
-    dt.textContent = "Case text";
-    const dd = document.createElement("dd");
-    dd.textContent = item.title;
-    const english = document.createElement("span");
-    english.className = "case-title-en";
-    english.textContent = englishFor(item.title);
-    dd.append(english);
-    dl.append(dt, dd);
-  }
-  summary.append(id, dl);
-
-  const main = document.createElement("div");
-  main.className = "desk-main";
-
-  if (state.deskNote) main.append(deskMessage(state.deskNote.text, state.deskNote.good));
-
-  const explainBtn = document.createElement("button");
-  explainBtn.type = "button";
-  explainBtn.className = "button button-ghost explain-toggle";
-  explainBtn.textContent = "Explain this case";
-  const explainBox = document.createElement("div");
-  explainBox.className = "case-explain";
-  explainBox.hidden = true;
-  explainBtn.addEventListener("click", () => {
-    if (explainBox.hidden) {
-      const lines = explainCase(item, entry, { owner: latestWork?.owner || null, due: latestWork?.due || entry?.due || null });
-      explainBox.replaceChildren();
-      for (const line of lines) {
-        const p = document.createElement("p");
-        p.className = "explain-line";
-        const mark = document.createElement("span");
-        mark.className = "explain-mark";
-        mark.textContent = "\u2022";
-        p.append(mark, document.createTextNode(" " + line));
-        explainBox.append(p);
-      }
-      explainBox.hidden = false;
-      explainBtn.textContent = "Hide explanation";
-    } else {
-      explainBox.hidden = true;
-      explainBtn.textContent = "Explain this case";
-    }
-  });
-  main.append(explainBtn, explainBox);
-
-  const workSection = document.createElement("section");
-  workSection.className = "desk-section";
-  const workTitle = document.createElement("h3");
-  workTitle.textContent = "Work items on this case";
-  workSection.append(workTitle);
-
-  if (!workItems.length) {
-    const line = document.createElement("p");
-    line.className = "desk-empty";
-    line.textContent = "No work item yet. Take the case below to set an owner and a due date.";
-    workSection.append(line);
-  } else {
-    const list = document.createElement("div");
-    list.className = "work-list";
-    for (const work of workItems) list.append(workCard(work));
-    workSection.append(list);
-  }
-  main.append(workSection);
-
-  const takeSection = document.createElement("section");
-  takeSection.className = "desk-section";
-  const takeTitle = document.createElement("h3");
-  takeTitle.textContent = "Take the case";
-  const form = document.createElement("form");
-  form.className = "desk-form";
-  const owner = textInput("owner", {required: true, placeholder: "Desk officer name"});
-  const due = textInput("due", {type: "date"});
-  const openedBy = textInput("opened_by", {value: "Desk officer"});
-  const submit = document.createElement("button");
-  submit.type = "submit";
-  submit.className = "button button-solid";
-  submit.textContent = "Open work item";
-  form.append(field("Owner", owner), field("Due date", due), field("Opened by", openedBy), submit);
-  form.addEventListener("submit", async event => {
-    event.preventDefault();
-    submit.disabled = true;
-    try {
-      await api("/api/work-items", "POST", {
-        case_key: item.key,
-        owner: owner.value.trim(),
-        due: due.value || null,
-        opened_by: openedBy.value.trim() || "Desk officer",
-      });
-      state.deskNote = {text: "Work item opened. Add a proof note when the work is done.", good: true};
-      await loadDesk();
-      await refresh({drill: false, reset: false});
-    } catch (error) {
-      state.deskNote = {text: error.message, good: false};
-      await loadDesk();
-    }
-  });
-  takeSection.append(takeTitle, form);
-  main.append(takeSection);
-
-  if (latestWork) {
-    const manage = document.createElement("section");
-    manage.className = "desk-section";
-    const manageTitle = document.createElement("h3");
-    manageTitle.textContent = "Change this case";
-
-    const reassign = document.createElement("form");
-    reassign.className = "desk-form";
-    const roster = document.createElement("select");
-    roster.name = "owner";
-    for (const name of ROSTER) roster.add(new Option(name, name));
-    roster.value = ROSTER.includes(latestWork.owner) ? latestWork.owner : ROSTER[0];
-    const assign = document.createElement("button");
-    assign.type = "submit";
-    assign.className = "button button-ghost";
-    assign.textContent = "Reassign owner";
-    reassign.append(field("Owner", roster), assign);
-    reassign.addEventListener("submit", async event => {
-      event.preventDefault();
-      assign.disabled = true;
-      try {
-        await api("/api/work-items/" + latestWork.id, "PATCH", {
-          owner: roster.value,
-          by: "Desk officer",
-          note: "Reassigned to " + roster.value,
-        });
-        state.deskNote = {text: "Owner changed to " + roster.value + ".", good: true};
-        toast("Owner changed");
-        await loadDesk();
-        await refresh({drill: false, reset: false});
-      } catch (error) {
-        state.deskNote = {text: error.message, good: false};
-        await loadDesk();
-      }
-    });
-
-    const noteForm = document.createElement("form");
-    noteForm.className = "desk-form wide";
-    const noteInput = textInput("note", {required: true, maxLength: 2000, placeholder: "A short note about this case"});
-    const noteBy = textInput("by", {value: "Desk officer"});
-    const noteSave = document.createElement("button");
-    noteSave.type = "submit";
-    noteSave.className = "button button-ghost";
-    noteSave.textContent = "Save note";
-    noteForm.append(field("Note", noteInput), field("By", noteBy), noteSave);
-    noteForm.addEventListener("submit", async event => {
-      event.preventDefault();
-      noteSave.disabled = true;
-      try {
-        await api("/api/cases/" + encodeURIComponent(item.key) + "/note", "POST", {
-          note: noteInput.value.trim(),
-          by: noteBy.value.trim() || "Desk officer",
-        });
-        state.deskNote = {text: "Note saved on " + item.key + ".", good: true};
-        toast("Note saved");
-        await loadDesk();
-      } catch (error) {
-        state.deskNote = {text: error.message, good: false};
-        await loadDesk();
-      }
-    });
-
-    manage.append(manageTitle, reassign, noteForm);
-    main.append(manage);
-  }
-
-  const relatedSection = document.createElement("section");
-  relatedSection.className = "desk-section";
-  const relatedTitle = document.createElement("h3");
-  relatedTitle.textContent = "Other reports in this area";
   const relatedBtn = document.createElement("button");
   relatedBtn.type = "button";
   relatedBtn.id = "find-related";
@@ -1502,49 +1253,431 @@ function paintDesk(payload) {
       relatedBtn.textContent = "Find related reports";
     }
   });
-  relatedSection.append(relatedTitle, relatedBtn, relatedBox);
-  main.append(relatedSection);
+  section.append(relatedBtn, relatedBox);
+  return section;
+}
 
-  const historySection = document.createElement("section");
-  historySection.className = "desk-section";
-  const historyTitle = document.createElement("h3");
-  historyTitle.textContent = "History · oldest first";
-  historySection.append(historyTitle);
-  if (!history.length) {
-    const line = document.createElement("p");
-    line.className = "desk-empty";
-    line.textContent = "No history yet.";
-    historySection.append(line);
-  } else {
+function buildCaseDetailsBody(item, {workItems = [], history = [], readOnly = false} = {}) {
+  const localMatch = state.cases.find(c => c.key === item.key) || {};
+  const merged = {...localMatch, ...item};
+  const openedMs = typeof merged.opened === "number" ? merged.opened : (merged.opened ? Date.parse(merged.opened) : null);
+  const closedMs = typeof merged.closed === "number" ? merged.closed : (merged.closed ? Date.parse(merged.closed) : null);
+  const entry = panelTriage(merged.key);
+  const latestWork = workItems[workItems.length - 1] || null;
+  const peers = repeatPeers({...merged, opened: openedMs});
+  const cityProfile = state.customCity || getCityProfile(merged.source || state.source);
+
+  const shell = document.createElement("div");
+  shell.className = "cd-shell";
+
+  // Hero header
+  const hero = document.createElement("div");
+  hero.className = "cd-hero";
+  const heroTop = document.createElement("div");
+  heroTop.className = "cd-hero-top";
+  const ref = document.createElement("span");
+  ref.className = "cd-ref";
+  ref.textContent = "Case #" + merged.key;
+  const badges = document.createElement("div");
+  badges.className = "cd-badges";
+  const isClosed = closedMs !== null || String(merged.status || "").toLowerCase() === "closed";
+  badges.append(cdBadge(merged.status || (isClosed ? "Closed" : "Open"), isClosed ? "is-closed" : "is-open"));
+  if (entry && entry.priority) {
+    const pCls = entry.priority === "High" ? "is-high" : entry.priority === "Medium" ? "is-medium" : "is-low";
+    badges.append(cdBadge(entry.priority + " priority", pCls));
+  }
+  heroTop.append(ref, badges);
+  const titleEl = document.createElement("h3");
+  titleEl.className = "cd-title";
+  titleEl.textContent = merged.title || prettyName(merged.problem);
+  hero.append(heroTop, titleEl);
+  shell.append(hero);
+
+  // 1. Case Overview
+  const overview = cdSection("Case Overview");
+  overview.append(cdGrid([
+    ["Case reference ID", merged.key],
+    ["Complaint title", merged.title || prettyName(merged.problem)],
+    ["Current status", merged.status || (isClosed ? "Closed" : "Open")],
+    ["Priority level", entry ? `${entry.priority} (${entry.reason})` : "—"],
+    ["Complaint category", prettyName(merged.problem)],
+    ["Assigned department", merged.agency || "Not stated"],
+  ]));
+  shell.append(overview);
+
+  // 2. Complaint Information
+  const info = cdSection("Complaint Information");
+  let lastUpdatedMs = null;
+  if (history.length && history[0].at) lastUpdatedMs = Date.parse(history[0].at);
+  else if (latestWork?.closed_at) lastUpdatedMs = Date.parse(latestWork.closed_at);
+  else if (closedMs) lastUpdatedMs = closedMs;
+
+  const ageDays = entry
+    ? Math.round(entry.ageDays) + " days"
+    : (openedMs ? Math.max(0, Math.round(((closedMs || Date.now()) - openedMs) / 86400000)) + " days" : "—");
+
+  const descExtra = merged.title && englishFor(merged.title)
+    ? (() => {
+        const s = document.createElement("span");
+        s.className = "case-title-en";
+        s.textContent = englishFor(merged.title);
+        return s;
+      })()
+    : null;
+
+  info.append(cdGrid([
+    merged.title ? ["Complete description", merged.title, {wide: true, extra: descExtra}] : null,
+    ["Reported date & time", formatDateTime(openedMs)],
+    lastUpdatedMs ? ["Last updated", formatDateTime(lastUpdatedMs)] : null,
+    ["Complaint age", ageDays],
+    ["Complaint source", formatSourceLabel(merged.source || state.source)],
+  ]));
+  shell.append(info);
+
+  // 3. Location Details
+  const loc = cdSection("Location Details");
+  const hasCoords = Number.isFinite(merged.latitude) && Number.isFinite(merged.longitude);
+  loc.append(cdGrid([
+    ["City", cityProfile.name],
+    ["Borough / ward", merged.borough || "Unknown"],
+    merged.address ? ["Street address", merged.address] : null,
+    merged.zip ? ["ZIP / postal code", merged.zip] : null,
+    hasCoords ? ["Coordinates", `${merged.latitude.toFixed(5)}, ${merged.longitude.toFixed(5)}`] : null,
+  ]));
+  shell.append(loc);
+
+  // 4. Supporting Evidence
+  const evidence = cdSection("Supporting Evidence");
+  const photoUrl = merged.photo || submittedPhotos.get(merged.key);
+  const allProofs = workItems.flatMap(w => (w.proofs || []).map(p => ({...p, workState: w.state})));
+  if (photoUrl) {
+    const img = document.createElement("img");
+    img.className = "cd-photo";
+    img.src = photoUrl;
+    img.alt = "Complaint photograph for case " + merged.key;
+    evidence.append(img);
+  }
+  if (allProofs.length) {
+    const evList = document.createElement("div");
+    evList.className = "cd-evidence-list";
+    for (const p of allProofs) {
+      const note = document.createElement("p");
+      note.className = "proof";
+      note.textContent = p.note;
+      const by = document.createElement("small");
+      by.textContent = `${p.workState === "closed" ? "Resolution note" : "Attached evidence"} · ${p.by || "—"} · ${p.at ? formatDateTime(Date.parse(p.at)) : ""}`;
+      note.append(by);
+      evList.append(note);
+    }
+    evidence.append(evList);
+  }
+  if (!photoUrl && !allProofs.length) {
+    const emptyEv = document.createElement("p");
+    emptyEv.className = "desk-empty";
+    emptyEv.textContent = "No supporting evidence attached yet.";
+    evidence.append(emptyEv);
+  }
+  shell.append(evidence);
+
+  // 5. Case Management
+  const mgmt = cdSection("Case Management");
+  const progressText = latestWork
+    ? latestWork.state.replaceAll("_", " ") + (latestWork.due ? " (due " + String(latestWork.due).slice(0, 10) + ")" : "")
+    : (isClosed ? "Closed" : "Awaiting assignment");
+  const resolutionNotes = allProofs.length ? allProofs.map(p => p.note).join(" · ") : null;
+
+  mgmt.append(cdGrid([
+    ["Assigned officer", latestWork?.owner || "Unassigned"],
+    ["Current progress", progressText],
+    resolutionNotes ? ["Resolution notes", resolutionNotes, {wide: true}] : null,
+  ]));
+
+  if (state.deskNote) mgmt.append(deskMessage(state.deskNote.text, state.deskNote.good));
+
+  const explainBtn = document.createElement("button");
+  explainBtn.type = "button";
+  explainBtn.className = "button button-ghost explain-toggle";
+  explainBtn.textContent = "Explain this case";
+  const explainBox = document.createElement("div");
+  explainBox.className = "case-explain";
+  explainBox.hidden = true;
+  explainBtn.addEventListener("click", () => {
+    if (explainBox.hidden) {
+      const lines = explainCase({...merged, opened: openedMs, closed: closedMs}, entry, {
+        owner: latestWork?.owner || null,
+        due: latestWork?.due || entry?.due || null,
+      });
+      explainBox.replaceChildren();
+      for (const line of lines) {
+        const p = document.createElement("p");
+        p.className = "explain-line";
+        const mark = document.createElement("span");
+        mark.className = "explain-mark";
+        mark.textContent = "\u2022";
+        p.append(mark, document.createTextNode(" " + line));
+        explainBox.append(p);
+      }
+      explainBox.hidden = false;
+      explainBtn.textContent = "Hide explanation";
+    } else {
+      explainBox.hidden = true;
+      explainBtn.textContent = "Explain this case";
+    }
+  });
+  mgmt.append(explainBtn, explainBox);
+
+  if (readOnly) {
+    const offline = document.createElement("p");
+    offline.className = "desk-empty";
+    offline.textContent = "Demo workspace mode: assignments, completion proof, and case closure update this session live.";
+    mgmt.append(offline);
+  }
+  {
+    if (workItems.length) {
+      const list = document.createElement("div");
+      list.className = "work-list";
+      for (const work of workItems) list.append(workCard(work, {readOnly, caseKey: merged.key}));
+      mgmt.append(list);
+    }
+
+    const takeSection = document.createElement("div");
+    takeSection.className = "cd-subblock";
+    const takeTitle = document.createElement("h4");
+    takeTitle.className = "cd-label";
+    takeTitle.textContent = "Assign to officer, crew, or contractor";
+    const form = document.createElement("form");
+    form.className = "desk-form";
+    const owner = document.createElement("input");
+    owner.name = "owner";
+    owner.required = true;
+    owner.placeholder = "Officer or contractor name";
+    owner.setAttribute("list", "demo-roster-list");
+    const rosterList = document.createElement("datalist");
+    rosterList.id = "demo-roster-list";
+    for (const r of ROSTER) rosterList.append(new Option(r, r));
+    const due = textInput("due", {type: "date"});
+    const openedBy = textInput("opened_by", {value: "Desk officer"});
+    const submit = document.createElement("button");
+    submit.type = "submit";
+    submit.className = "button button-solid";
+    submit.textContent = "Assign work";
+    form.append(rosterList, field("Worker / Contractor", owner), field("Due date", due), field("Assigned by", openedBy), submit);
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      submit.disabled = true;
+      const ownerVal = owner.value.trim();
+      const dueVal = due.value || null;
+      const byVal = openedBy.value.trim() || "Desk officer";
+      try {
+        if (readOnly) {
+          const list = demoWorkItems.get(merged.key) || [];
+          const newItem = {id: demoWorkIdSeq++, case_key: merged.key, owner: ownerVal, state: "open", due: dueVal, opened_by: byVal, proofs: []};
+          list.push(newItem);
+          demoWorkItems.set(merged.key, list);
+          const hist = demoHistory.get(merged.key) || [];
+          hist.push({action: "work_item_opened", old_state: null, new_state: "open", note: `Assigned to ${ownerVal}${dueVal ? `, due ${dueVal}` : ""}`, by: byVal, at: new Date().toISOString()});
+          demoHistory.set(merged.key, hist);
+          const idx = state.cases.findIndex(c => c.key === merged.key);
+          if (idx >= 0) state.cases[idx] = {...state.cases[idx], owner: ownerVal};
+        } else {
+          await api("/api/work-items", "POST", {
+            case_key: merged.key,
+            owner: ownerVal,
+            due: dueVal,
+            opened_by: byVal,
+          });
+        }
+        state.deskNote = {text: `Assigned to ${ownerVal}. Add completion proof when work finishes.`, good: true};
+        await loadDesk();
+        await refresh({drill: false, reset: false});
+      } catch (error) {
+        state.deskNote = {text: error.message, good: false};
+        await loadDesk();
+      }
+    });
+    takeSection.append(takeTitle, form);
+    mgmt.append(takeSection);
+
+    if (latestWork) {
+      const manage = document.createElement("div");
+      manage.className = "cd-subblock";
+      const reassign = document.createElement("form");
+      reassign.className = "desk-form";
+      const roster = document.createElement("select");
+      roster.name = "owner";
+      for (const name of ROSTER) roster.add(new Option(name, name));
+      roster.value = ROSTER.includes(latestWork.owner) ? latestWork.owner : ROSTER[0];
+      const assign = document.createElement("button");
+      assign.type = "submit";
+      assign.className = "button button-ghost";
+      assign.textContent = "Reassign";
+      reassign.append(field("Worker / Contractor", roster), assign);
+      reassign.addEventListener("submit", async event => {
+        event.preventDefault();
+        assign.disabled = true;
+        try {
+          if (readOnly) {
+            const prev = latestWork.owner;
+            latestWork.owner = roster.value;
+            const hist = demoHistory.get(merged.key) || [];
+            hist.push({action: "work_item_updated", old_state: latestWork.state, new_state: latestWork.state, note: `Reassigned from ${prev} to ${roster.value}`, by: "Desk officer", at: new Date().toISOString()});
+            demoHistory.set(merged.key, hist);
+          } else {
+            await api("/api/work-items/" + latestWork.id, "PATCH", {
+              owner: roster.value,
+              by: "Desk officer",
+              note: "Reassigned to " + roster.value,
+            });
+          }
+          state.deskNote = {text: "Assigned worker changed to " + roster.value + ".", good: true};
+          toast("Worker reassigned");
+          await loadDesk();
+          await refresh({drill: false, reset: false});
+        } catch (error) {
+          state.deskNote = {text: error.message, good: false};
+          await loadDesk();
+        }
+      });
+
+      const noteForm = document.createElement("form");
+      noteForm.className = "desk-form wide";
+      const noteInput = textInput("note", {required: true, maxLength: 2000, placeholder: "Add a case update note"});
+      const noteBy = textInput("by", {value: "Desk officer"});
+      const noteSave = document.createElement("button");
+      noteSave.type = "submit";
+      noteSave.className = "button button-ghost";
+      noteSave.textContent = "Save note";
+      noteForm.append(field("Note", noteInput), field("By", noteBy), noteSave);
+      noteForm.addEventListener("submit", async event => {
+        event.preventDefault();
+        noteSave.disabled = true;
+        try {
+          if (readOnly) {
+            const hist = demoHistory.get(merged.key) || [];
+            hist.push({action: "note_added", note: noteInput.value.trim(), by: noteBy.value.trim() || "Desk officer", at: new Date().toISOString()});
+            demoHistory.set(merged.key, hist);
+          } else {
+            await api("/api/cases/" + encodeURIComponent(merged.key) + "/note", "POST", {
+              note: noteInput.value.trim(),
+              by: noteBy.value.trim() || "Desk officer",
+            });
+          }
+          state.deskNote = {text: "Note saved on " + merged.key + ".", good: true};
+          toast("Note saved");
+          await loadDesk();
+        } catch (error) {
+          state.deskNote = {text: error.message, good: false};
+          await loadDesk();
+        }
+      });
+
+      manage.append(reassign, noteForm);
+      mgmt.append(manage);
+    }
+  }
+  shell.append(mgmt);
+
+  // Related complaints
+  shell.append(buildRelatedSection({...merged, opened: openedMs}, peers));
+
+  // Case activity timeline
+  const timelineSec = cdSection("Case activity timeline");
+  if (history.length) {
     const list = document.createElement("div");
     list.className = "history-list";
-    for (const entry of [...history].reverse()) {
+    for (const h of [...history].reverse()) {
       const row = document.createElement("div");
       row.className = "history-row";
       const time = document.createElement("time");
-      time.textContent = entry.at ? formatDateTime(Date.parse(entry.at)) : "";
+      time.textContent = h.at ? formatDateTime(Date.parse(h.at)) : "";
       const text = document.createElement("div");
       const action = document.createElement("span");
       action.className = "history-action";
-      action.textContent = entry.action.replaceAll("_", " ");
+      action.textContent = h.action.replaceAll("_", " ");
       text.append(action);
-      if (entry.old_state || entry.new_state) {
-        text.append(" · " + (entry.old_state || "none") + " to " + (entry.new_state || "none"));
+      if (h.old_state || h.new_state) {
+        text.append(" · " + (h.old_state || "none") + " to " + (h.new_state || "none"));
       }
-      if (entry.note) text.append(" · " + entry.note);
-      if (entry.by) text.append(" · " + entry.by);
+      if (h.note) text.append(" · " + h.note);
+      if (h.by) text.append(" · " + h.by);
       row.append(time, text);
       list.append(row);
     }
-    historySection.append(list);
+    timelineSec.append(list);
+  } else {
+    const timeline = [["Reported", formatDateTime(openedMs)]];
+    if (closedMs) timeline.push(["Closed", formatDateTime(closedMs)]);
+    timelineSec.append(factList(timeline));
   }
-  main.append(historySection);
+  shell.append(timelineSec);
 
-  grid.append(summary, main);
-  body.append(grid);
+  return shell;
 }
 
-function workCard(work) {
+function paintReadOnly(key) {
+  const item = state.cases.find(entry => entry.key === key);
+  const body = deskBody();
+  if (!item) {
+    showDeskEmpty("That case is not in the loaded file.");
+    return;
+  }
+  body.append(buildCaseDetailsBody(item, {
+    workItems: demoWorkItems.get(key) || [],
+    history: demoHistory.get(key) || [],
+    readOnly: true,
+  }));
+}
+
+function deskBody() {
+  const body = $("desk-body");
+  body.replaceChildren();
+  return body;
+}
+
+function showDeskEmpty(message) {
+  const line = document.createElement("p");
+  line.className = "desk-empty";
+  line.textContent = message;
+  deskBody().append(line);
+}
+
+async function loadDesk() {
+  const key = state.deskKey;
+  $("desk-meta").textContent = key ? "Case " + key : "";
+  if (!key) {
+    $("desk").hidden = true;
+    return;
+  }
+  if (!state.server) {
+    paintReadOnly(key);
+    return;
+  }
+  try {
+    const payload = await fetchJson("/api/cases/" + encodeURIComponent(key));
+    paintDesk(payload);
+  } catch (error) {
+    // A live-feed or uploaded case may not exist in the local operations
+    // database. Its currently loaded record is still safe to inspect.
+    if (state.cases.some(item => item.key === key)) {
+      if ($("desk-sub")) $("desk-sub").textContent = "Details from the current loaded dataset.";
+      paintReadOnly(key);
+      return;
+    }
+    showDeskEmpty(error.message);
+  }
+}
+
+function paintDesk(payload) {
+  const body = $("desk-body");
+  body.replaceChildren();
+  body.append(buildCaseDetailsBody(payload.case, {
+    workItems: payload.workItems || [],
+    history: payload.history || [],
+    readOnly: false,
+  }));
+}
+
+function workCard(work, {readOnly = false, caseKey = ""} = {}) {
   const card = document.createElement("article");
   card.className = "work-item";
 
@@ -1584,22 +1717,33 @@ function workCard(work) {
 
   const proofForm = document.createElement("form");
   proofForm.className = "desk-form wide";
-  const note = textInput("note", {required: true, maxLength: 2000, placeholder: "What did you do? What did you find?"});
+  const note = textInput("note", {required: true, maxLength: 2000, placeholder: "Completion proof note: what was repaired/verified?"});
   const by = textInput("by", {value: "Desk officer"});
   const add = document.createElement("button");
   add.type = "submit";
   add.className = "button button-ghost";
-  add.textContent = "Add proof note";
-  proofForm.append(field("Proof note", note), field("By", by), add);
+  add.textContent = "Add completion proof";
+  proofForm.append(field("Completion proof", note), field("By", by), add);
   proofForm.addEventListener("submit", async event => {
     event.preventDefault();
     add.disabled = true;
     try {
-      await api("/api/work-items/" + work.id + "/proof", "POST", {
-        note: note.value.trim(),
-        by: by.value.trim() || "Desk officer",
-      });
-      state.deskNote = {text: "Proof note saved on work item " + work.id + ".", good: true};
+      if (readOnly) {
+        work.proofs = work.proofs || [];
+        const proofNote = note.value.trim();
+        const proofBy = by.value.trim() || "Desk officer";
+        work.proofs.push({note: proofNote, by: proofBy, at: new Date().toISOString()});
+        work.state = "in_progress";
+        const hist = demoHistory.get(caseKey) || [];
+        hist.push({action: "proof_added", old_state: "open", new_state: "in_progress", note: proofNote, by: proofBy, at: new Date().toISOString()});
+        demoHistory.set(caseKey, hist);
+      } else {
+        await api("/api/work-items/" + work.id + "/proof", "POST", {
+          note: note.value.trim(),
+          by: by.value.trim() || "Desk officer",
+        });
+      }
+      state.deskNote = {text: "Completion proof saved on work item " + work.id + ".", good: true};
       await loadDesk();
     } catch (error) {
       state.deskNote = {text: error.message, good: false};
@@ -1612,16 +1756,33 @@ function workCard(work) {
     const close = document.createElement("button");
     close.type = "button";
     close.className = "button button-solid";
-    close.textContent = "Close this case";
-    close.title = "Closing needs a proof note (a photo or what you did).";
+    close.textContent = "Verify & close case";
+    close.title = "Closing needs a proof note (what you did or verified).";
     close.addEventListener("click", async () => {
       close.disabled = true;
       try {
-        await api("/api/work-items/" + work.id + "/close", "POST", {
-          by: by.value.trim() || "Desk officer",
-        });
-        state.deskNote = {text: "Case closed. A history row was written.", good: true};
-        toast("Case closed");
+        if (readOnly) {
+          if (!work.proofs || !work.proofs.length) {
+            throw new Error("Add a completion proof note before verifying and closing this case.");
+          }
+          work.state = "closed";
+          work.closed_at = new Date().toISOString();
+          const idx = state.cases.findIndex(c => c.key === caseKey);
+          if (idx >= 0) {
+            state.cases[idx] = {...state.cases[idx], status: "Closed", closed: Date.now()};
+          }
+          const hist = demoHistory.get(caseKey) || [];
+          hist.push({action: "closed", old_state: "in_progress", new_state: "closed", note: "Verified and closed", by: by.value.trim() || "Desk officer", at: work.closed_at});
+          demoHistory.set(caseKey, hist);
+        } else {
+          await api("/api/work-items/" + work.id + "/close", "POST", {
+            by: by.value.trim() || "Desk officer",
+          });
+          const idx = state.cases.findIndex(c => c.key === caseKey);
+          if (idx >= 0) state.cases[idx] = {...state.cases[idx], status: "Closed", closed: Date.now()};
+        }
+        state.deskNote = {text: "Completion verified and case closed.", good: true};
+        toast("Case verified & closed");
         await loadDesk();
         await refresh({drill: false, reset: false});
       } catch (error) {
@@ -1633,7 +1794,7 @@ function workCard(work) {
   } else {
     const closed = document.createElement("span");
     closed.className = "form-note";
-    closed.textContent = "Closed" + (work.closed_at ? " on " + formatDateTime(Date.parse(work.closed_at)) : "");
+    closed.textContent = "Verified & closed" + (work.closed_at ? " on " + formatDateTime(Date.parse(work.closed_at)) : "");
     actions.append(closed);
   }
 
@@ -1643,52 +1804,47 @@ function workCard(work) {
 
 /* ---------- ask box ---------- */
 
-function askQuestion(text) {
-  const question = String(text || "").trim();
-  if (!question) return;
-  const answer = answerQuestion({
-    cases: state.cases,
-    summary: state.summary || buildSummary(state.cases, state.filter),
-    question,
-  });
-  state.askRows = answer.rows;
-  $("ask-lead").textContent = answer.lead;
-  $("ask-detail").textContent = answer.detail || "";
-  $("ask-answer").hidden = false;
-  $("ask-rows").hidden = !answer.rows;
+function analyticsForAsk(summary) {
+  return {
+    referenceDay: summary.referenceDay,
+    totals: summary.totals,
+    insights: {pastDue: summary.insights?.pastDue},
+    byBorough: summary.byBorough,
+    byProblem: summary.byProblem,
+    byAge: summary.byAge,
+    byTrend: summary.byTrend,
+  };
 }
 
-async function askSupervisor(text) {
+async function askQuestion(text) {
   const question = String(text || "").trim();
   if (!question) return;
-  const rows = filterCases(state.cases, state.filter).slice(0, 300).map(item => ({
-    key: item.key, problem: item.problem, borough: item.borough,
-    status: item.status, priority: item.priority || null,
-  }));
-  const box = $("supervisor-ask-answer");
-  const lead = $("supervisor-ask-lead");
-  const detail = $("supervisor-ask-detail");
+  const summary = state.summary || buildSummary(state.cases, state.filter);
+  const fallback = answerQuestion({
+    cases: state.cases,
+    summary,
+    question,
+  });
+  const requestId = ++askRequestId;
+  state.askRows = fallback.rows;
+  $("ask-lead").textContent = fallback.lead;
+  $("ask-detail").textContent = "Checking the current aggregate data…";
+  $("ask-answer").hidden = false;
+  $("ask-rows").hidden = !fallback.rows;
   try {
-    const response = await fetch("/api/ask", {
+    const response = await fetch("/api/ask-analytics", {
       method: "POST",
       headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({question, rows}),
+      body: JSON.stringify({question, analytics: analyticsForAsk(summary)}),
     });
-    const data = await response.json();
-    if (!response.ok || !data.ok) throw new Error(data.error || "model unavailable");
-    lead.textContent = data.answer;
-    detail.textContent = "Rows used: " + (data.rowsUsed ?? rows.length);
-    box.hidden = false;
-    return;
-  } catch (error) {
-    const answer = answerQuestion({
-      cases: state.cases,
-      summary: state.summary || buildSummary(state.cases, state.filter),
-      question,
-    });
-    lead.textContent = answer.lead;
-    detail.textContent = (answer.detail || "") + " The model is not available.";
-    box.hidden = false;
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok || !body?.answer) throw new Error(body.error || "AI answers are unavailable.");
+    if (requestId !== askRequestId) return;
+    $("ask-lead").textContent = body.answer.lead;
+    $("ask-detail").textContent = body.answer.detail || "";
+  } catch {
+    if (requestId !== askRequestId) return;
+    $("ask-detail").textContent = fallback.detail || "Answered from the current dashboard calculation.";
   }
 }
 
@@ -1862,19 +2018,43 @@ function wire() {
     $("sync-now").addEventListener("click", () => runSync(true));
   }
   // Photo-first submit state
+  const ALLOWED_IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
   let submitPhotoBase64 = null;
   let submitPhotoMime = null;
-  let submitAnalyzed = null; // {type, severity, sentence}
+  let submitPhotoUrl = null;
+  let submitPhotoDataUrl = null;
   let submitPoint = null; // {lat, lon}
   let submitBorough = "";
+  let submitIdempotencyKey = "";
+
+  function revokePhotoUrl() {
+    if (submitPhotoUrl) {
+      URL.revokeObjectURL(submitPhotoUrl);
+      submitPhotoUrl = null;
+    }
+  }
+
+  function resetPhotoUI() {
+    revokePhotoUrl();
+    if ($("submit-photo")) $("submit-photo").value = "";
+    if ($("submit-photo-preview")) {
+      $("submit-photo-preview").removeAttribute("src");
+      $("submit-photo-preview").hidden = true;
+    }
+    if ($("submit-preview-wrap")) $("submit-preview-wrap").hidden = true;
+    if ($("submit-dropzone")) $("submit-dropzone").hidden = false;
+    if ($("submit-photo-remove")) $("submit-photo-remove").hidden = true;
+    submitPhotoBase64 = null;
+    submitPhotoMime = null;
+    submitPhotoDataUrl = null;
+  }
 
   function boroughFromPoint(lat, lon) {
-    // Rough NYC borough boxes.
+    if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
+    if (lat < 40.47 || lat > 40.95 || lon < -74.28 || lon > -73.68) return null;
     if (lat >= 40.78 && lat <= 40.92 && lon >= -73.94 && lon <= -73.75) return "Bronx";
     if (lat >= 40.57 && lat <= 40.74 && lon >= -74.05 && lon <= -73.83) return "Staten Island";
-    if (lat >= 40.57 && lat <= 40.73 && lon >= -74.05 && lon <= -73.70) {
-      if (lon > -73.90) return "Brooklyn";
-    }
+    if (lat >= 40.57 && lat <= 40.73 && lon >= -74.05 && lon <= -73.70 && lon > -73.90) return "Brooklyn";
     if (lat >= 40.50 && lat <= 40.80 && lon >= -73.98 && lon <= -73.70) return "Queens";
     if (lat >= 40.70 && lat <= 40.88 && lon >= -74.02 && lon <= -73.90) return "Manhattan";
     return "Manhattan";
@@ -1882,23 +2062,54 @@ function wire() {
 
   function updatePlaceText() {
     const el = $("submit-place-text");
-    if (!submitPoint) {
-      el.textContent = "Add the place so the crew can find it.";
+    if (!el) return;
+    if (!submitPoint && !submitBorough) {
+      el.textContent = "Click map or pick a borough";
       return;
     }
-    const ward = submitBorough || "this area";
-    el.textContent = ward + ", near " + submitPoint.lat.toFixed(2) + ", " + submitPoint.lon.toFixed(2);
+    if (submitPoint) {
+      el.textContent = `${submitBorough || "NYC"}, near ${submitPoint.lat.toFixed(4)}, ${submitPoint.lon.toFixed(4)}`;
+    } else {
+      el.textContent = `Selected: ${submitBorough}`;
+    }
   }
 
-  function showTypeFallback(show) {
-    const box = $("submit-type-fallback");
-    if (box) box.hidden = !show;
+  function setPinLocation(lat, lon) {
+    const detected = boroughFromPoint(lat, lon);
+    const placeErr = $("submit-place-error");
+    if (!detected) {
+      if (placeErr) {
+        placeErr.textContent = "Selected location is outside the supported NYC service area. Pick a point inside NYC or select a borough below.";
+        placeErr.hidden = false;
+      }
+      return false;
+    }
+    if (placeErr) placeErr.hidden = true;
+    submitPoint = {lat, lon};
+    submitBorough = detected;
+    updatePlaceText();
+    document.querySelectorAll("#submit-areas button").forEach(b => b.classList.toggle("is-selected", b.textContent === submitBorough));
+    if (submitMap && typeof maplibregl !== "undefined") {
+      if (submitMarker) {
+        submitMarker.setLngLat([lon, lat]);
+      } else {
+        submitMarker = new maplibregl.Marker({color: "#f59e0b", draggable: true})
+          .setLngLat([lon, lat])
+          .addTo(submitMap);
+        submitMarker.on("dragend", () => {
+          const pos = submitMarker.getLngLat();
+          if (!setPinLocation(pos.lat, pos.lng) && submitPoint) {
+            submitMarker.setLngLat([submitPoint.lon, submitPoint.lat]);
+          }
+        });
+      }
+    }
+    return true;
   }
 
   function populateTypeButtons() {
     const container = $("submit-type-buttons");
     if (!container || container.children.length) return;
-    // Use a short list of common types.
     const types = ["WATER LEAK", "Street Condition", "Noise", "Graffiti", "Illegal Dumping", "Rodent", "HEAT/HOT WATER", "PLUMBING", "Street Light Condition", "Dirty Condition", "other"];
     for (const t of types) {
       const btn = document.createElement("button");
@@ -1908,131 +2119,197 @@ function wire() {
       btn.addEventListener("click", () => {
         btn.parentElement.querySelectorAll(".button").forEach(b => b.classList.remove("is-selected"));
         btn.classList.add("is-selected");
-        btn.dataset.chosen = t;
         container.dataset.chosen = t;
       });
       container.append(btn);
     }
   }
+  window.populateSubmitTypes = populateTypeButtons;
 
   if ($("submit-photo")) {
-    $("submit-photo").addEventListener("change", async event => {
+    $("submit-photo").addEventListener("change", event => {
       const file = event.target.files && event.target.files[0];
       const err = $("submit-photo-error");
       const preview = $("submit-photo-preview");
+      const previewWrap = $("submit-preview-wrap");
+      const dropzone = $("submit-dropzone");
       const remove = $("submit-photo-remove");
-      submitPhotoBase64 = null;
-      submitPhotoMime = null;
-      submitAnalyzed = null;
       err.hidden = true;
       if (!file) {
-        preview.hidden = true;
-        remove.hidden = true;
+        resetPhotoUI();
         return;
       }
-      if (!file.type.startsWith("image/")) {
-        err.textContent = "That file is not an image.";
+      if (!ALLOWED_IMAGE_TYPES.has(file.type)) {
+        resetPhotoUI();
+        err.textContent = "Unsupported format. Please upload a JPG, PNG, or WebP image.";
         err.hidden = false;
-        event.target.value = "";
         return;
       }
       if (file.size > 5 * 1024 * 1024) {
-        err.textContent = "The photo is over 5 MB.";
+        resetPhotoUI();
+        err.textContent = "The photo is over the 5 MB limit.";
         err.hidden = false;
-        event.target.value = "";
         return;
       }
+      revokePhotoUrl();
+      const objectUrl = URL.createObjectURL(file);
+      submitPhotoUrl = objectUrl;
+      preview.onload = () => {
+        preview.hidden = false;
+        if (previewWrap) previewWrap.hidden = false;
+        if (dropzone) dropzone.hidden = true;
+        if (remove) remove.hidden = false;
+      };
+      preview.onerror = () => {
+        resetPhotoUI();
+        err.textContent = "Could not load that image file. Please try another photo.";
+        err.hidden = false;
+      };
+      preview.src = objectUrl;
+
       const reader = new FileReader();
-      reader.onload = async () => {
-        const dataUrl = String(reader.result);
+      reader.onload = () => {
+        const dataUrl = String(reader.result || "");
         const match = dataUrl.match(/^data:([^;]+);base64,(.+)$/);
         submitPhotoMime = match ? match[1] : file.type;
         submitPhotoBase64 = match ? match[2] : null;
-        preview.src = dataUrl;
-        preview.hidden = false;
-        remove.hidden = false;
-        // try to read photo
-        try {
-          const res = await api("/api/analyze-photo", "POST", {image: dataUrl});
-          if (res.fallback) {
-            showTypeFallback(true);
-            populateTypeButtons();
-          } else {
-            submitAnalyzed = res;
-            showTypeFallback(false);
-          }
-        } catch {
-          showTypeFallback(true);
-          populateTypeButtons();
-        }
+        submitPhotoDataUrl = dataUrl;
+        submitIdempotencyKey = "";
       };
       reader.readAsDataURL(file);
     });
-    $("submit-photo-remove").addEventListener("click", () => {
-      $("submit-photo").value = "";
-      $("submit-photo-preview").hidden = true;
-      $("submit-photo-remove").hidden = true;
-      submitPhotoBase64 = null;
-      submitAnalyzed = null;
-      showTypeFallback(false);
+    $("submit-photo-replace")?.addEventListener("click", () => {
+      $("submit-photo")?.click();
+    });
+    $("submit-photo-remove")?.addEventListener("click", () => {
+      resetPhotoUI();
+      if ($("submit-photo-error")) $("submit-photo-error").hidden = true;
     });
   }
 
   if ($("submit-locate")) {
     $("submit-locate").addEventListener("click", () => {
+      const placeErr = $("submit-place-error");
+      if (placeErr) placeErr.hidden = true;
       if (!navigator.geolocation) {
-        $("submit-place-error").textContent = "Location is not available in this browser.";
-        $("submit-place-error").hidden = false;
+        if (placeErr) {
+          placeErr.textContent = "Geolocation is not supported in this browser. Select a point on the map or pick a borough.";
+          placeErr.hidden = false;
+        }
         return;
       }
+      const locateBtn = $("submit-locate");
+      locateBtn.disabled = true;
+      locateBtn.textContent = "Locating…";
       navigator.geolocation.getCurrentPosition(pos => {
-        submitPoint = {lat: pos.coords.latitude, lon: pos.coords.longitude};
-        submitBorough = boroughFromPoint(submitPoint.lat, submitPoint.lon);
-        updatePlaceText();
-        if (submitMap) {
-          submitMap.setCenter([submitPoint.lon, submitPoint.lat]);
-          if (submitMarker) submitMarker.setLngLat([submitPoint.lon, submitPoint.lat]);
-          else submitMarker = new maplibregl.Marker().setLngLat([submitPoint.lon, submitPoint.lat]).addTo(submitMap);
+        locateBtn.disabled = false;
+        locateBtn.textContent = "Use my location";
+        if (setPinLocation(pos.coords.latitude, pos.coords.longitude) && submitMap) {
+          submitMap.flyTo({center: [pos.coords.longitude, pos.coords.latitude], zoom: 13});
         }
-      }, () => {
-        $("submit-place-error").textContent = "Could not get your place.";
-        $("submit-place-error").hidden = false;
-      });
+      }, error => {
+        locateBtn.disabled = false;
+        locateBtn.textContent = "Use my location";
+        if (placeErr) {
+          placeErr.textContent = error.code === 1
+            ? "Location permission denied. Click the map or pick a borough below."
+            : "Could not determine your GPS location. Click the map or pick a borough below.";
+          placeErr.hidden = false;
+        }
+      }, {timeout: 8000, maximumAge: 60_000});
     });
   }
 
   // small map
   let submitMap = null;
   let submitMarker = null;
-  function ensureSubmitMap() {
-    if (submitMap) return;
+  let submitMapTimer = null;
+  function buildSubmitMap() {
     const el = $("submit-map");
-    if (!el) return;
+    const mapErr = $("submit-map-error");
+    if (!el || submitMap) return;
+    if (el.clientWidth === 0 || el.clientHeight === 0) {
+      requestAnimationFrame(ensureSubmitMap);
+      return;
+    }
     if (typeof maplibregl === "undefined") {
       setTimeout(ensureSubmitMap, 250);
       return;
     }
-    submitMap = new maplibregl.Map({
-      container: el,
-      style: "https://demotiles.maplibre.org/style.json",
-      center: [-73.99, 40.73],
-      zoom: 11,
-    });
-    submitMap.on("load", () => { try { submitMap.resize(); } catch (e) {} });
-    submitMap.on("click", e => {
-      submitPoint = {lat: e.lngLat.lat, lon: e.lngLat.lng};
-      submitBorough = boroughFromPoint(submitPoint.lat, submitPoint.lon);
-      updatePlaceText();
-      if (submitMarker) submitMarker.setLngLat([submitPoint.lon, submitPoint.lat]);
-      else submitMarker = new maplibregl.Marker().setLngLat([submitPoint.lon, submitPoint.lat]).addTo(submitMap);
-    });
-    window.ensureSubmitMap = ensureSubmitMap;
+    if (mapErr) mapErr.hidden = true;
+    let tilesReady = false;
+    try {
+      submitMap = new maplibregl.Map({
+        container: el,
+        style: {
+          version: 8,
+          sources: {
+            basemap: {
+              type: "raster",
+              tiles: [
+              "https://a.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+              "https://b.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+              "https://c.tile.openstreetmap.fr/hot/{z}/{x}/{y}.png",
+            ],
+              tileSize: 256,
+              attribution: "© OpenStreetMap contributors · Tiles style by HOT",
+            },
+          },
+          layers: [{id: "basemap", type: "raster", source: "basemap"}],
+        },
+        center: [-73.99, 40.73],
+        zoom: 11,
+      });
+      submitMap.addControl(new maplibregl.NavigationControl({showCompass: false}), "top-right");
+      clearTimeout(submitMapTimer);
+      submitMapTimer = setTimeout(() => {
+        if (!tilesReady && mapErr) mapErr.hidden = false;
+      }, 3500);
+      submitMap.on("sourcedata", e => {
+        if (e.sourceId === "basemap" && e.isSourceLoaded) {
+          tilesReady = true;
+          clearTimeout(submitMapTimer);
+          if (mapErr) mapErr.hidden = true;
+        }
+      });
+      submitMap.on("load", () => {
+        tilesReady = true;
+        clearTimeout(submitMapTimer);
+        if (mapErr) mapErr.hidden = true;
+        try { submitMap.resize(); } catch (e) {}
+      });
+      submitMap.on("error", () => {
+        if (!tilesReady && mapErr) mapErr.hidden = false;
+      });
+      submitMap.on("click", e => {
+        setPinLocation(e.lngLat.lat, e.lngLat.lng);
+      });
+    } catch {
+      if (mapErr) mapErr.hidden = false;
+    }
   }
+  function ensureSubmitMap() {
+    if (submitMap) {
+      requestAnimationFrame(() => { try { submitMap.resize(); } catch (e) {} });
+      return;
+    }
+    buildSubmitMap();
+  }
+  window.ensureSubmitMap = ensureSubmitMap;
+
+  $("submit-map-retry")?.addEventListener("click", () => {
+    if (submitMap) {
+      try { submitMap.remove(); } catch (e) {}
+      submitMap = null;
+      submitMarker = null;
+    }
+    buildSubmitMap();
+  });
 
   function populateSubmitAreas() {
     const list = $("submit-areas");
     if (!list || list.children.length) return;
-    const areas = [...new Set((state.cases || []).map(item => item.borough).filter(Boolean))];
+    const areas = [...new Set((state.cases || []).map(item => item.borough).filter(b => b && b !== "Unknown"))];
     for (const area of areas) {
       const item = document.createElement("li");
       const button = document.createElement("button");
@@ -2041,13 +2318,17 @@ function wire() {
       button.addEventListener("click", () => {
         submitBorough = area;
         submitPoint = null;
-        const text = $("submit-place-text");
-        if (text) text.textContent = area;
+        if (submitMarker) { submitMarker.remove(); submitMarker = null; }
+        if ($("submit-place-error")) $("submit-place-error").hidden = true;
+        list.querySelectorAll("button").forEach(b => b.classList.remove("is-selected"));
+        button.classList.add("is-selected");
+        updatePlaceText();
       });
       item.append(button);
       list.append(item);
     }
   }
+  window.populateSubmitAreas = populateSubmitAreas;
 
   if ($("submit-form")) {
     $("submit-form").addEventListener("submit", async event => {
@@ -2056,8 +2337,6 @@ function wire() {
       const topError = $("submit-top-error");
       const btn = $("submit-btn");
       const description = $("submit-description").value.trim();
-      const name = ""; 
-      const phone = "";
 
       const showFeedback = (msg, isError = false) => {
         feedback.textContent = msg;
@@ -2069,66 +2348,230 @@ function wire() {
         topError.hidden = false;
       };
       topError.hidden = true;
+      feedback.hidden = true;
 
       if (!submitPhotoBase64) {
-        showError("Add a photo so the crew can see the problem.");
+        showError("Please upload a photo of the issue.");
         return;
       }
-      if (!submitPoint && !submitBorough) {
-        showError("Add the place so the crew can find it.");
+      if (!submitBorough) {
+        showError("Please select a valid location on the map or pick a borough.");
         return;
       }
 
-      let problem = submitAnalyzed ? submitAnalyzed.type : null;
+      const problem = $("submit-type-buttons")?.dataset?.chosen || "";
       if (!problem) {
-        const chosen = $("submit-type-buttons")?.dataset?.chosen;
-        if (chosen) problem = chosen;
-      }
-      if (!problem) {
-        showError("Pick the complaint type.");
+        showError("Please select a complaint category.");
         return;
       }
-      const finalDescription = description || (submitAnalyzed ? submitAnalyzed.sentence : "");
-      if (!finalDescription || finalDescription.length < 3) {
-        showError("Write a few words, or let the photo speak.");
+      const finalDescription = description || `${problem} reported in ${submitBorough}`;
+      if (finalDescription.length > 1000) {
+        showError("Keep the description under 1000 characters.");
         return;
+      }
+      if (!submitIdempotencyKey) {
+        submitIdempotencyKey = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
       }
 
       btn.disabled = true;
+      btn.textContent = "Submitting…";
       try {
+        let photoPayload = submitPhotoDataUrl && submitPhotoDataUrl.length <= 2_000_000 ? submitPhotoDataUrl : null;
+        if (!photoPayload && $("submit-photo-preview")?.naturalWidth) {
+          try {
+            const img = $("submit-photo-preview");
+            const scale = Math.min(1, 1280 / Math.max(img.naturalWidth, img.naturalHeight));
+            const canvas = document.createElement("canvas");
+            canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+            canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+            canvas.getContext("2d").drawImage(img, 0, 0, canvas.width, canvas.height);
+            photoPayload = canvas.toDataURL("image/jpeg", 0.8);
+          } catch { photoPayload = null; }
+        }
         const result = await api("/api/complaints", "POST", {
           borough: submitBorough,
           problem,
           description: finalDescription,
-          name,
-          phone,
+          idempotencyKey: submitIdempotencyKey,
+          photo: photoPayload,
           latitude: submitPoint ? submitPoint.lat : null,
           longitude: submitPoint ? submitPoint.lon : null,
         });
         if (result.case) {
+          if (submitPhotoDataUrl && result.key) submittedPhotos.set(result.key, submitPhotoDataUrl);
           state.cases = [result.case, ...state.cases];
           if (state.sampleCases) state.sampleCases = [result.case, ...state.sampleCases];
         }
         $("submit-form").reset();
-        $("submit-photo-preview").hidden = true;
-        $("submit-photo-remove").hidden = true;
-        submitPhotoBase64 = null;
-        submitAnalyzed = null;
+        resetPhotoUI();
+        document.querySelectorAll("#submit-areas button, #submit-type-buttons .button").forEach(b => b.classList.remove("is-selected"));
+        if ($("submit-type-buttons")) delete $("submit-type-buttons").dataset.chosen;
+        if (submitMarker) { submitMarker.remove(); submitMarker = null; }
         submitPoint = null;
+        submitBorough = "";
+        submitIdempotencyKey = "";
         updatePlaceText();
-        showTypeFallback(false);
         await refresh({drill: false});
-        // Show the new complaint in the queue at once.
         if (!state.queue.some(row => row.key === result.key)) {
           state.queue = [{key: result.key, problem: result.case.problem, agency: result.case.agency, borough: result.case.borough, opened: result.case.opened, closed: result.case.closed, status: result.case.status, owner: "", state: "open", due: null, pastDue: false}, ...state.queue];
         }
         render();
-        showFeedback(`Thank you — complaint submitted. Case number: ${result.key}. The desk saw: ${submitAnalyzed ? submitAnalyzed.sentence : "your complaint."}`);
+        showFeedback(`Complaint submitted. Case reference: ${result.key}`);
       } catch (error) {
-        showError(error.message || "Could not submit complaint.");
+        showError(error.message || "Could not submit complaint. Please try again.");
       } finally {
         btn.disabled = false;
+        btn.textContent = "Submit complaint";
       }
+    });
+  }
+  if ($("landing-theme-toggle")) {
+    $("landing-theme-toggle").addEventListener("click", () => {
+      applyTheme(state.theme === "light" ? "dark" : "light");
+    });
+  }
+  const loginModal = $("login-modal");
+  if ($("landing-login-btn") && loginModal) {
+    let loginPortal = "government";
+    let citizenMode = "signin";
+    const syncModalMode = () => {
+      const citizen = loginPortal === "citizen";
+      const tabs = $("login-tabs");
+      if (tabs) tabs.hidden = !citizen;
+      const registering = citizen && citizenMode === "register";
+      $("login-title").textContent = !citizen
+        ? "Government Portal sign in"
+        : (registering ? "Create Citizen Account" : "Citizen Portal sign in");
+      $("login-sub").textContent = !citizen
+        ? "Use your city-provisioned officer or administrator account."
+        : (registering ? "Register with your email and a 12+ character passcode." : "Sign in to submit complaints and track resolutions.");
+      $("login-user").placeholder = citizen ? "you@example.com" : "officer@city.gov";
+      if ($("login-pass-label")) $("login-pass-label").textContent = registering ? "Create passcode (12+ characters)" : "Passcode";
+      if ($("login-submit-btn")) $("login-submit-btn").textContent = registering ? "Create account" : "Log in";
+      $("login-tab-signin")?.classList.toggle("is-active", !registering);
+      $("login-tab-register")?.classList.toggle("is-active", registering);
+      $("login-status").textContent = "";
+    };
+    const openLogin = (portal, mode = "signin") => {
+      loginPortal = portal === "citizen" ? "citizen" : "government";
+      citizenMode = mode === "register" ? "register" : "signin";
+      syncModalMode();
+      loginModal.hidden = false;
+      $("login-user")?.focus();
+    };
+    $("landing-login-btn").addEventListener("click", () => openLogin("government"));
+    for (const button of document.querySelectorAll("[data-portal-login]")) {
+      button.addEventListener("click", () => openLogin(button.dataset.portalLogin));
+    }
+    $("login-tab-signin")?.addEventListener("click", () => { citizenMode = "signin"; syncModalMode(); });
+    $("login-tab-register")?.addEventListener("click", () => { citizenMode = "register"; syncModalMode(); });
+    for (const el of loginModal.querySelectorAll("[data-login-close]")) {
+      el.addEventListener("click", () => { loginModal.hidden = true; });
+    }
+    window.addEventListener("keydown", event => {
+      if (event.key === "Escape" && !loginModal.hidden) loginModal.hidden = true;
+    });
+    $("login-form")?.addEventListener("submit", async event => {
+      event.preventDefault();
+      const submit = event.currentTarget.querySelector('button[type="submit"]');
+      const status = $("login-status");
+      const email = $("login-user").value;
+      const password = $("login-pass").value;
+      const registering = loginPortal === "citizen" && citizenMode === "register";
+      submit.disabled = true;
+      status.textContent = registering ? "Creating account…" : "Signing in…";
+      try {
+        if (registering) {
+          const reg = await fetch("/api/v2/auth/citizens/register", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            credentials: "same-origin",
+            body: JSON.stringify({email, password}),
+          });
+          const regBody = await reg.json().catch(() => ({}));
+          if (!reg.ok) throw new Error(regBody.error || "Could not create your account.");
+        }
+        const response = await fetch("/api/v2/auth/login", {
+          method: "POST",
+          headers: {"Content-Type": "application/json"},
+          credentials: "same-origin",
+          body: JSON.stringify({email, password, portal: loginPortal}),
+        });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || "We could not sign you in.");
+        sessionStorage.setItem("hotspot311.csrf", body.csrfToken || "");
+        sessionStorage.setItem("hotspot311.user", JSON.stringify(body.user || {}));
+        loginModal.hidden = true;
+        if (loginPortal === "citizen") location.assign("/citizen.html");
+        else location.assign("/unified-government.html");
+      } catch (error) {
+        status.textContent = error.message || "We could not sign you in.";
+      } finally {
+        submit.disabled = false;
+      }
+    });
+    $("login-portal-switch")?.addEventListener("click", () => {
+      openLogin(loginPortal === "citizen" ? "government" : "citizen");
+    });
+  }
+  if ($("demo-track-form")) {
+    $("demo-track-form").addEventListener("submit", async event => {
+      event.preventDefault();
+      const ref = $("demo-track-input").value.trim();
+      const box = $("demo-track-result");
+      if (!ref || !box) return;
+      box.hidden = false;
+      box.textContent = "Checking complaint status…";
+      let data = null;
+      try {
+        const res = await fetch(`/api/track/${encodeURIComponent(ref)}`);
+        if (res.ok) data = await res.json();
+      } catch { /* fallback to in-memory cases */ }
+      if (!data) {
+        const match = (state.cases || []).find(c => String(c.key).toUpperCase() === ref.toUpperCase());
+        if (match) {
+          const isResolved = match.closed !== null || /closed|resolved/i.test(match.status || "");
+          const work = (demoWorkItems.get(match.key) || []).slice(-1)[0];
+          const hist = demoHistory.get(match.key) || [];
+          data = {
+            reference: match.key,
+            category: match.problem,
+            area: match.borough,
+            status: isResolved ? "CLOSED" : (work ? work.state.toUpperCase() : (match.status || "OPEN")),
+            isResolved,
+            department: match.agency || "City Operations",
+            daysSinceSubmission: match.opened ? Math.max(0, Math.floor((Date.now() - match.opened) / 86400000)) : 0,
+            timeline: hist.length
+              ? hist.map(h => ({status: h.new_state || h.action, message: h.note || h.action, at: h.at}))
+              : [{status: "SUBMITTED", message: "Complaint recorded in register", at: match.opened ? new Date(match.opened).toISOString() : null}],
+          };
+        }
+      }
+      box.replaceChildren();
+      if (!data) {
+        const err = document.createElement("p");
+        err.className = "submit-feedback is-error";
+        err.textContent = "No complaint found with that reference ID.";
+        box.append(err);
+        return;
+      }
+      const badge = document.createElement("p");
+      badge.className = "submit-feedback" + (data.isResolved ? "" : " is-error");
+      badge.textContent = data.isResolved
+        ? `Resolved (${data.status}) · ${data.category} in ${data.area}`
+        : `Not yet resolved (${data.status}) · ${data.category} in ${data.area} · ${data.daysSinceSubmission} days since submission`;
+      const meta = document.createElement("p");
+      meta.className = "panel-hint";
+      meta.textContent = `Reference: ${data.reference} · Department: ${data.department}`;
+      const list = document.createElement("ol");
+      list.className = "history-list";
+      list.style.marginTop = "12px";
+      for (const item of data.timeline || []) {
+        const row = document.createElement("li");
+        row.textContent = `${item.status} — ${item.message || "Update"}${item.at ? ` (${new Date(item.at).toLocaleString()})` : ""}`;
+        list.append(row);
+      }
+      box.append(badge, meta, list);
     });
   }
   if ($("geo-city-form")) {
@@ -2157,13 +2600,6 @@ function wire() {
       refresh({drill: Boolean(state.drill) && !$("drill").hidden});
     });
   }
-  if ($("map-expand")) {
-    $("map-expand").addEventListener("click", () => {
-      const panel = $("map-panel");
-      const expanded = panel.classList.toggle("map-expanded");
-      $("map-expand").textContent = expanded ? "Shrink" : "Expand";
-    });
-  }
   if ($("geo-metric")) {
     $("geo-metric").addEventListener("change", event => {
       state.geoMetric = event.target.value;
@@ -2188,42 +2624,22 @@ function wire() {
       if (geoMap) geoMap.resetView();
     });
   }
-  $("brief-button").addEventListener("click", () => {
-    $("brief-text").textContent = buildBrief({
-      summary: state.summary,
-      cases: state.cases,
-      filter: state.filter,
+  if ($("geo-locate")) {
+    $("geo-locate").addEventListener("click", () => {
+      if (!navigator.geolocation) {
+        toast("Location is not available in this browser.");
+        return;
+      }
+      navigator.geolocation.getCurrentPosition(pos => {
+        if (geoMap) geoMap.centerOn([pos.coords.longitude, pos.coords.latitude]);
+      }, () => {
+        toast("Could not get your location.");
+      });
     });
-    $("brief").hidden = false;
-    $("brief").scrollIntoView({behavior: "smooth", block: "start"});
-  });
-  $("brief-close").addEventListener("click", () => { $("brief").hidden = true; });
-  $("brief-copy").addEventListener("click", async () => {
-    const button = $("brief-copy");
-    try {
-      await navigator.clipboard.writeText($("brief-text").textContent);
-      button.textContent = "Copied";
-    } catch {
-      const range = document.createRange();
-      range.selectNodeContents($("brief-text"));
-      const selection = window.getSelection();
-      selection.removeAllRanges();
-      selection.addRange(range);
-      button.textContent = "Press Ctrl+C";
-    }
-    setTimeout(() => { button.textContent = "Copy"; }, 1800);
-  });
+  }
   $("filter-priority").addEventListener("change", event => {
     state.filter.priority = event.target.value;
     refresh({drill: true});
-  });
-  $("copy-link").addEventListener("click", async () => {
-    try {
-      await navigator.clipboard.writeText(location.href);
-      toast("Link copied.");
-    } catch {
-      toast("Copy the address bar link.");
-    }
   });
   $("export-csv").addEventListener("click", exportRows);
   $("case-sort").addEventListener("change", event => {
@@ -2273,12 +2689,6 @@ function wire() {
     event.preventDefault();
     askQuestion($("ask-input").value);
   });
-  if ($("supervisor-ask-form")) {
-    $("supervisor-ask-form").addEventListener("submit", event => {
-      event.preventDefault();
-      askSupervisor($("supervisor-ask-input").value);
-    });
-  }
   $("ask-rows").addEventListener("click", () => {
     if (!state.askRows) return;
     state.filter = cleanFilter({...state.filter, ...state.askRows});
@@ -2327,21 +2737,22 @@ function wire() {
 
 async function boot() {
   document.querySelector("main")?.classList.add("is-loading");
-  let savedTheme = "dark";
-  try { savedTheme = localStorage.getItem("hotspot-theme") || "dark"; } catch { /* private mode */ }
+  let savedTheme = "light";
+  try { savedTheme = localStorage.getItem("hotspot-theme") || "light"; } catch { /* private mode */ }
   applyTheme(savedTheme);
   const route = parseHash(location.hash);
   state.page = PAGES.includes(route.page) ? route.page : "overview";
   state.filter = cleanFilter(route.filter);
   if (!location.hash) history.replaceState(null, "", location.pathname + "#/");
   wire();
+  applyRoute();
   try {
-    await loadSample();
-    await checkServer();
-    await pollSyncStatus();
-    setInterval(pollSyncStatus, 30_000);
+    await loadSample({preserveFilter: true});
     applyRoute();
     writeUrl();
+    await checkServer();
+    pollSyncStatus();
+    setInterval(pollSyncStatus, 30_000);
   } catch (error) {
     $("answer").textContent = "The sample file could not be opened.";
     $("answer-detail").textContent = "Open a CSV with the same columns to continue.";
